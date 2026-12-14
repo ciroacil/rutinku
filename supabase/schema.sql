@@ -154,3 +154,14 @@ create policy "user_settings_update_own"
   on public.user_settings for update
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- ============================================================================
+-- 7. Izin Akses (GRANT) untuk role authenticated (wajib bersama RLS)
+-- ============================================================================
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on table public.habits to authenticated;
+grant select, insert, update, delete on table public.habit_logs to authenticated;
+grant select, insert, update, delete on table public.user_settings to authenticated;
+
+-- Muat ulang cache skema PostgREST
+notify pgrst, 'reload schema';
