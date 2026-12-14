@@ -2235,6 +2235,626 @@ svg {
   border: 1px solid rgba(225, 29, 72, 0.25);
 }
 
+/* ==========================================================================
+   Tasks, Events, Sub-Tabs, & HabitNow Monthly Calendar
+   ========================================================================== */
+.section-add-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--accent);
+  padding: 3px 8px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+}
+
+.section-add-link:active {
+  transform: scale(0.95);
+}
+
+.empty-state-compact {
+  padding: 18px 14px;
+}
+
+.subtab-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-xs);
+  margin-bottom: 12px;
+}
+
+.subtab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  border-radius: 11px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background-color 0.18s, color 0.18s, box-shadow 0.18s;
+}
+
+.subtab-btn.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: 0 4px 12px var(--accent-soft-2);
+}
+
+.squircle-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Task & Event Pills */
+.meta-pill.kind-pill.is-task {
+  background: rgba(29, 111, 226, 0.12);
+  color: #1D6FE2;
+}
+
+.meta-pill.kind-pill.is-event {
+  background: rgba(249, 115, 22, 0.14);
+  color: #EA580C;
+}
+
+[data-mode="dark"] .meta-pill.kind-pill.is-task {
+  background: rgba(75, 150, 255, 0.17);
+  color: #60A5FA;
+}
+
+[data-mode="dark"] .meta-pill.kind-pill.is-event {
+  background: rgba(251, 146, 60, 0.18);
+  color: #FB923C;
+}
+
+.meta-pill.overdue-pill {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+.meta-pill.priority-penting {
+  background: rgba(245, 158, 11, 0.15);
+  color: #D97706;
+}
+
+.meta-pill.priority-mendesak {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+}
+
+[data-mode="dark"] .meta-pill.priority-penting {
+  color: #FBBF24;
+}
+
+/* 3-Type Create Switcher (Habit | Tugas | Event) */
+.create-type-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  margin-bottom: 14px;
+}
+
+.create-type-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  transition: background-color 0.16s, color 0.16s, box-shadow 0.16s;
+}
+
+.create-type-btn.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  box-shadow: 0 3px 10px var(--accent-soft-2);
+}
+
+/* Monthly Calendar Card (HabitNow Squircle Style) */
+.mcal-card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px 12px 12px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 12px;
+}
+
+.mcal-card.mcal-in-sheet {
+  background: var(--surface-subtle);
+  box-shadow: none;
+}
+
+.mcal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.mcal-title-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.2;
+}
+
+.mcal-month {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.mcal-year {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.mcal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 6px;
+  text-align: center;
+}
+
+.mcal-weekday {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.mcal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.mcal-cell {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 36px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  background: var(--surface-subtle);
+  border: 1.8px solid transparent;
+  transition: transform 0.15s var(--ease-spring), background-color 0.16s, border-color 0.16s;
+}
+
+.mcal-in-sheet .mcal-cell {
+  background: var(--surface);
+}
+
+.mcal-cell:active {
+  transform: scale(0.9);
+}
+
+.mcal-cell.is-outside {
+  opacity: 0.34;
+  background: transparent;
+}
+
+.mcal-cell.cal-done {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10B981;
+  color: #047857;
+}
+
+[data-mode="dark"] .mcal-cell.cal-done {
+  background: rgba(16, 185, 129, 0.22);
+  border-color: #34D399;
+  color: #A7F3D0;
+}
+
+.mcal-cell.cal-missed {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: #F43F5E;
+  color: #BE123C;
+}
+
+[data-mode="dark"] .mcal-cell.cal-missed {
+  background: rgba(251, 113, 133, 0.20);
+  border-color: #FB7185;
+  color: #FECDD3;
+}
+
+.mcal-cell.cal-partial {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #F59E0B;
+  color: #B45309;
+}
+
+.mcal-cell.cal-scheduled {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-2);
+  color: var(--accent);
+}
+
+.mcal-cell.is-today:not(.is-selected) {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.mcal-cell.is-selected {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent-contrast) !important;
+  box-shadow: 0 4px 12px var(--accent-soft-2);
+}
+
+.mcal-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 2px;
+}
+
+.mcal-dot.is-event {
+  background: #F97316;
+}
+
+.mcal-cell.is-selected .mcal-dot {
+  background: var(--accent-contrast);
+}
+
+.mcal-note-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #F59E0B;
+}
+
+.mcal-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 2px 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.mcal-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 4px;
+}
+
+.legend-dot.done {
+  background: rgba(16, 185, 129, 0.35);
+  border: 1.5px solid #10B981;
+}
+
+.legend-dot.missed {
+  background: rgba(244, 63, 94, 0.30);
+  border: 1.5px solid #F43F5E;
+}
+
+.mcal-selected-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+}
+
+/* Detail Habit Tabs (Kalender | Statistik | Ubah) + Streak + Notes */
+.detail-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border-subtle);
+  margin: -4px 0 14px;
+}
+
+.detail-tab-btn {
+  position: relative;
+  padding: 10px 4px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  transition: color 0.16s;
+}
+
+.detail-tab-btn.active {
+  color: var(--accent);
+}
+
+.detail-tab-btn.active::after {
+  content: '';
+  position: absolute;
+  left: 20%;
+  right: 20%;
+  bottom: -1px;
+  height: 2.5px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+}
+
+.detail-streak-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 12px;
+}
+
+.detail-card-icon {
+  color: var(--text-secondary);
+  display: grid;
+  place-items: center;
+}
+
+.detail-streak-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.detail-pill-tag {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.detail-streak-value {
+  font-size: 1.18rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.detail-notes-card {
+  padding: 13px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+}
+
+.detail-notes-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.detail-notes-form {
+  display: flex;
+  gap: 8px;
+}
+
+.detail-notes-form .form-input {
+  flex: 1;
+  background: var(--surface);
+}
+
+.detail-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.detail-stat-box {
+  padding: 14px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.detail-stat-lbl {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.detail-stat-val {
+  font-size: 1.24rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.detail-stat-val.accent {
+  color: var(--accent);
+}
+
+.detail-info-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.detail-info-card strong {
+  color: var(--text-primary);
+}
+
+/* Task Form Priority, Subtasks, Textarea & Analytics Summary */
+.priority-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.priority-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  border: 1.5px solid transparent;
+  transition: all 0.15s;
+}
+
+.priority-pick-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.priority-pick-btn.priority-penting.active {
+  background: rgba(245, 158, 11, 0.16);
+  color: #D97706;
+  border-color: #F59E0B;
+}
+
+.priority-pick-btn.priority-mendesak.active {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  border-color: var(--status-danger);
+}
+
+.subtask-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.subtask-draft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 11px;
+  background: var(--surface-subtle);
+}
+
+.subtask-check-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  border: 1.8px solid var(--border-strong);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #FFFFFF;
+}
+
+.subtask-check-btn.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.subtask-draft-text {
+  flex: 1;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.subtask-draft-text.is-done {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subtask-add-row {
+  display: flex;
+  gap: 8px;
+}
+
+.subtask-add-row .form-input {
+  flex: 1;
+}
+
+.form-textarea {
+  resize: vertical;
+  min-height: 64px;
+}
+
+.task-analytics-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.task-stat-pill {
+  padding: 10px 8px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.task-stat-num {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.task-stat-num.accent {
+  color: var(--accent);
+}
+
+.task-stat-num.danger {
+  color: var(--status-danger);
+}
+
+.task-stat-lbl {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .hidden {
   display: none !important;
 }

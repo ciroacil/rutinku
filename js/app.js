@@ -11,9 +11,12 @@ import {
   addDays,
   DAY_SHORT_ID,
   formatLongDateID,
+  formatMonthYearID,
   formatRelativeSyncTime,
   formatScheduleLabel,
+  formatShortDateID,
   formatWeekRangeID,
+  getMonthCalendarGrid,
   getRolling7Dates,
   getTodayKey,
   getWeekDatesMonSun,
@@ -32,16 +35,31 @@ import { supabaseSync } from './supabase-sync.js';
 // ============================================================================
 // UI State
 // ============================================================================
+const nowDateObj = new Date();
 const uiState = {
   activeTab: 'today',         // 'today' | 'habits' | 'analytics' | 'settings'
   selectedDate: getTodayKey(),
+  todayFilter: 'all',         // 'all' | 'habits' | 'tasks'
+  activitySubTab: 'habits',   // 'habits' | 'tasks'
   habitFilter: 'Semua',
+  taskFilter: 'all',          // 'all' | 'task' | 'event' | 'upcoming' | 'done'
+  taskCalYear: nowDateObj.getFullYear(),
+  taskCalMonth: nowDateObj.getMonth(),
+  taskCalSelectedDate: null,  // null = semua tanggal, or 'YYYY-MM-DD'
   analyticsWeekOffset: 0,
   activeChartIndex: null,
   breakdownExpanded: false,   // Rincian terlipat secara default
+  sheetMode: 'habit',         // 'habit' | 'task' | 'habit-detail'
   sheetHabitId: null,         // null = create mode, string = quick-edit mode
+  sheetTaskId: null,          // null = create mode, string = edit task/event
   sheetDateKey: null,
   sheetForm: null,
+  sheetTaskForm: null,
+  detailHabitId: null,
+  detailTab: 'calendar',      // 'calendar' | 'stats' | 'edit'
+  detailCalYear: nowDateObj.getFullYear(),
+  detailCalMonth: nowDateObj.getMonth(),
+  detailSelectedDate: getTodayKey(),
   deferredInstallPrompt: null,
   sbEmailDraft: '',
   sbFeedback: { text: '', tone: 'info' },
@@ -148,11 +166,15 @@ function handleUndoClick() {
 function updateHeader() {
   const titleEl = document.getElementById('header-title');
   const subEl = document.getElementById('header-subtitle');
-  const fabEl = document.getElementById('fab-add-habit');
+
+  const habitCount = store.getActiveHabits().length;
+  const pendingTasks = store.getActiveTasks().filter((t) => t.status !== 'done').length;
 
   const tabMeta = {
     today: { title: 'RutinKu', sub: formatLongDateID(uiState.selectedDate) },
-    habits: { title: 'Habit Saya', sub: `${store.getActiveHabits().length} kebiasaan aktif` },
+    habits: uiState.activitySubTab === 'tasks'
+      ? { title: 'Tugas & Event', sub: `${pendingTasks} belum selesai • ${habitCount} habit` }
+      : { title: 'Habit & Tugas', sub: `${habitCount} kebiasaan aktif • ${pendingTasks} tugas` },
     analytics: { title: 'Analisa Mingguan', sub: 'Ringkasan progres & wawasan' },
     settings: { title: 'Setelan', sub: 'Tema, mode gelap & sinkronisasi' },
   };
@@ -172,7 +194,68 @@ function updateSyncChip() {
 }
 
 // ============================================================================
-// Tab 1: Hari Ini (7 Date Capsules + HabitNow Cards + 1-Click Edit + Check Circle)
+// Shared Task / Event Card Renderer
+// ============================================================================
+function renderTaskCard(task, { showDate = false, isOverdue = false } = {}) {
+  const isDone = task.status === 'done';
+  const isEvent = task.kind === 'event';
+  const colorStyle = getHabitColorStyle(task.color);
+  const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
+  const subDone = subtasks.filter((s) => s.done).length;
+
+  const timeLabel = task.startTime
+    ? (isEvent && task.endTime ? `${task.startTime}–${task.endTime}` : task.startTime)
+    : '';
+
+  const priorityLabel = task.priority === 'mendesak'
+    ? 'Mendesak'
+    : task.priority === 'penting'
+      ? 'Penting'
+      : '';
+
+  return `
+    <article class="today-card task-card ${isDone ? 'is-done' : ''}" style="${colorStyle}">
+      <button type="button" class="habit-card-main" data-action="quick-edit-task" data-id="${task.id}" aria-label="Ubah ${escapeHtml(task.title)}">
+        <div class="habit-icon-badge" aria-hidden="true">
+          ${renderIcon(task.icon || (isEvent ? 'calendar' : 'check-square'), 20, 2.1)}
+        </div>
+        <div class="habit-info">
+          <div class="habit-name-row">
+            <h3 class="habit-name">${escapeHtml(task.title)}</h3>
+          </div>
+          <div class="habit-meta">
+            <span class="meta-pill kind-pill ${isEvent ? 'is-event' : 'is-task'}">${isEvent ? 'Event' : 'Tugas'}</span>
+            ${isOverdue && !isDone ? `<span class="meta-pill overdue-pill">Terlambat • ${formatShortDateID(task.dueDate)}</span>` : ''}
+            ${showDate && !isOverdue ? `<span class="meta-pill">${renderIcon('calendar', 11, 2.2)} ${formatShortDateID(task.dueDate)}</span>` : ''}
+            ${timeLabel ? `<span class="meta-pill">${renderIcon('clock', 11, 2.2)} ${escapeHtml(timeLabel)}</span>` : ''}
+            ${isEvent && task.location ? `<span class="meta-pill">${renderIcon('map-pin', 11, 2.2)} ${escapeHtml(task.location)}</span>` : ''}
+            ${priorityLabel && !isDone ? `<span class="meta-pill priority-pill priority-${task.priority}">${renderIcon('flag', 10, 2.3)} ${priorityLabel}</span>` : ''}
+            ${subtasks.length > 0 ? `<span class="meta-pill count-pill">${renderIcon('list-checks', 11, 2.2)} ${subDone}/${subtasks.length}</span>` : ''}
+          </div>
+        </div>
+      </button>
+
+      <div class="today-card-actions">
+        <button type="button" class="quick-edit-btn" data-action="quick-edit-task" data-id="${task.id}" aria-label="Ubah cepat ${escapeHtml(task.title)}" title="Ubah cepat">
+          ${renderIcon('edit', 15, 2.1)}
+        </button>
+        <button
+          type="button"
+          class="check-circle-btn ${isDone ? 'is-done' : ''}"
+          data-action="toggle-task"
+          data-id="${task.id}"
+          aria-label="${isDone ? 'Batalkan selesai' : 'Tandai selesai'} ${escapeHtml(task.title)}"
+          aria-pressed="${isDone}"
+        >
+          ${renderIcon('check', 18, 2.7)}
+        </button>
+      </div>
+    </article>
+  `;
+}
+
+// ============================================================================
+// Tab 1: Hari Ini (7 Date Capsules + HabitNow Cards + Tugas & Event)
 // ============================================================================
 function getDayProgressState(dateKey, habits) {
   let scheduled = 0;
@@ -185,6 +268,11 @@ function getDayProgressState(dateKey, habits) {
       done++;
       if (!isSched) scheduled++;
     }
+  }
+  const dayTasks = store.getTasksForDate(dateKey);
+  for (const t of dayTasks) {
+    scheduled++;
+    if (t.status === 'done') done++;
   }
   if (scheduled === 0 || done === 0) return 'none';
   if (done >= scheduled) return 'complete';
@@ -206,14 +294,30 @@ function renderTodayView() {
     return isSched || Boolean(log);
   });
 
-  const doneCount = scheduledHabits.filter((h) => {
+  const habitDoneCount = scheduledHabits.filter((h) => {
     const log = store.getLog(h.id, uiState.selectedDate);
     return log && log.status === 'done';
   }).length;
-  const totalCount = scheduledHabits.length;
+
+  const dateTasks = store.getTasksForDate(uiState.selectedDate);
+  const overdueTasks = isViewingToday ? store.getOverdueTasks(todayKey) : [];
+  const combinedTasks = [
+    ...overdueTasks.map((t) => ({ task: t, isOverdue: true })),
+    ...dateTasks.map((t) => ({ task: t, isOverdue: false })),
+  ].sort((a, b) => {
+    const aDone = a.task.status === 'done' ? 1 : 0;
+    const bDone = b.task.status === 'done' ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+    return (a.task.startTime || '99:99').localeCompare(b.task.startTime || '99:99');
+  });
+
+  const taskDoneCount = dateTasks.filter((t) => t.status === 'done').length;
+  const totalCount = scheduledHabits.length + dateTasks.length;
+  const doneCount = habitDoneCount + taskDoneCount;
   const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
-  // Sort: pending/partial first, done/skipped below for crisp focus
+  // Sort habits: pending/partial first, done/skipped below for crisp focus
   const sortedHabits = [...scheduledHabits].sort((a, b) => {
     const logA = store.getLog(a.id, uiState.selectedDate);
     const logB = store.getLog(b.id, uiState.selectedDate);
@@ -248,7 +352,7 @@ function renderTodayView() {
     `;
   }).join('');
 
-  const cardsHtml = sortedHabits.length === 0
+  const habitCardsHtml = sortedHabits.length === 0
     ? `
       <div class="empty-state">
         <div class="empty-state-icon">${renderIcon('sparkles', 24)}</div>
@@ -270,7 +374,6 @@ function renderTodayView() {
       const streak = computeHabitStreak(habit, (hid, dk) => store.getLog(hid, dk));
       const colorStyle = getHabitColorStyle(habit.color);
 
-      // Circular check button rendering (full check, SVG progress ring for partial, dash for skipped)
       let checkInner = renderIcon('check', 18, 2.7);
       let checkClass = '';
       if (status === 'done') {
@@ -336,6 +439,21 @@ function renderTodayView() {
       `;
     }).join('');
 
+  const taskCardsHtml = combinedTasks.length === 0
+    ? `
+      <div class="empty-state empty-state-compact">
+        <p style="margin:0 0 10px">Tidak ada tugas atau event di tanggal ini.</p>
+        <button type="button" class="btn btn-secondary" data-action="open-create-task">
+          ${renderIcon('plus', 15)}
+          <span>Tambah Tugas / Event</span>
+        </button>
+      </div>
+    `
+    : combinedTasks.map(({ task, isOverdue }) => renderTaskCard(task, { showDate: false, isOverdue })).join('');
+
+  const showHabits = uiState.todayFilter === 'all' || uiState.todayFilter === 'habits';
+  const showTasks = uiState.todayFilter === 'all' || uiState.todayFilter === 'tasks';
+
   container.innerHTML = `
     <div class="date-strip-card">
       <div class="date-strip-top">
@@ -358,7 +476,7 @@ function renderTodayView() {
     <div class="daily-summary">
       <div class="daily-summary-meta">
         <div class="daily-summary-top">
-          <span class="daily-summary-text">${doneCount} dari ${totalCount} habit selesai${pct === 100 && totalCount > 0 ? ' — Sempurna!' : ''}</span>
+          <span class="daily-summary-text">${doneCount} dari ${totalCount} aktivitas selesai${pct === 100 && totalCount > 0 ? ' — Sempurna!' : ''}</span>
           <span class="daily-summary-pct">${pct}%</span>
         </div>
         <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
@@ -367,25 +485,65 @@ function renderTodayView() {
       </div>
     </div>
 
-    <div class="section-header">
-      <h2 class="section-title">Jadwal Harian</h2>
-      <span class="section-count">${totalCount} habit</span>
+    <div class="filter-bar" role="tablist" aria-label="Filter aktivitas hari ini">
+      <button type="button" class="filter-pill ${uiState.todayFilter === 'all' ? 'active' : ''}" data-action="filter-today" data-filter="all">Semua (${totalCount})</button>
+      <button type="button" class="filter-pill ${uiState.todayFilter === 'habits' ? 'active' : ''}" data-action="filter-today" data-filter="habits">Habit (${scheduledHabits.length})</button>
+      <button type="button" class="filter-pill ${uiState.todayFilter === 'tasks' ? 'active' : ''}" data-action="filter-today" data-filter="tasks">Tugas & Event (${combinedTasks.length})</button>
     </div>
 
-    <div class="habit-list">
-      ${cardsHtml}
-    </div>
+    ${showHabits ? `
+      <div class="section-header">
+        <h2 class="section-title">Jadwal Harian (Habit)</h2>
+        <span class="section-count">${habitDoneCount}/${scheduledHabits.length}</span>
+      </div>
+      <div class="habit-list" style="margin-bottom:16px">
+        ${habitCardsHtml}
+      </div>
+    ` : ''}
+
+    ${showTasks ? `
+      <div class="section-header">
+        <h2 class="section-title">Tugas & Event</h2>
+        <button type="button" class="section-add-link" data-action="open-create-task">
+          ${renderIcon('plus', 13, 2.5)} Tambah
+        </button>
+      </div>
+      <div class="habit-list">
+        ${taskCardsHtml}
+      </div>
+    ` : ''}
   `;
 }
 
 // ============================================================================
-// Tab 2: Habit (7 Interactive Squircle Date Pills + Streak & %)
+// Tab 2: Habit & Tugas (Sub-tab Habit w/ 7 Squircle Pills + Sub-tab Tugas & Event w/ Monthly Calendar)
 // ============================================================================
 function renderHabitsView() {
   const container = document.getElementById('view-habits');
   if (!container) return;
 
   const habits = store.getActiveHabits();
+  const tasks = store.getActiveTasks();
+  const pendingTasksCount = tasks.filter((t) => t.status !== 'done').length;
+
+  const switcherHtml = `
+    <div class="subtab-switcher" role="tablist" aria-label="Pilih tampilan Habit atau Tugas dan Event">
+      <button type="button" class="subtab-btn ${uiState.activitySubTab === 'habits' ? 'active' : ''}" data-action="switch-activity-subtab" data-subtab="habits" role="tab" aria-selected="${uiState.activitySubTab === 'habits'}">
+        ${renderIcon('sparkles', 15, 2.2)}
+        <span>Habit (${habits.length})</span>
+      </button>
+      <button type="button" class="subtab-btn ${uiState.activitySubTab === 'tasks' ? 'active' : ''}" data-action="switch-activity-subtab" data-subtab="tasks" role="tab" aria-selected="${uiState.activitySubTab === 'tasks'}">
+        ${renderIcon('calendar', 15, 2.2)}
+        <span>Tugas & Event (${pendingTasksCount})</span>
+      </button>
+    </div>
+  `;
+
+  if (uiState.activitySubTab === 'tasks') {
+    container.innerHTML = `${switcherHtml}${renderTasksSubTabHtml(tasks)}`;
+    return;
+  }
+
   const todayKey = getTodayKey();
   const last7 = getRolling7Dates(todayKey);
 
@@ -485,21 +643,155 @@ function renderHabitsView() {
           </div>
 
           <div class="squircle-footer">
-            <span>${doneLast7}/7 hari terakhir tercapai</span>
-            <button type="button" class="squircle-footer-action" data-action="quick-edit" data-id="${habit.id}">
-              ${renderIcon('edit', 13, 2.2)}
-              <span>Ubah cepat</span>
-            </button>
+            <span>${doneLast7}/7 hari terakhir</span>
+            <div class="squircle-footer-actions">
+              <button type="button" class="squircle-footer-action" data-action="open-habit-detail" data-id="${habit.id}">
+                ${renderIcon('calendar', 13, 2.2)}
+                <span>Kalender</span>
+              </button>
+              <button type="button" class="squircle-footer-action" data-action="quick-edit" data-id="${habit.id}">
+                ${renderIcon('edit', 13, 2.2)}
+                <span>Ubah</span>
+              </button>
+            </div>
           </div>
         </article>
       `;
     }).join('');
 
   container.innerHTML = `
+    ${switcherHtml}
     <div class="filter-bar" role="tablist" aria-label="Filter kategori habit">
       ${filterHtml}
     </div>
     ${cardsHtml}
+  `;
+}
+
+function renderTasksSubTabHtml(tasks) {
+  const todayKey = getTodayKey();
+  const monthInfo = formatMonthYearID(uiState.taskCalYear, uiState.taskCalMonth);
+  const gridCells = getMonthCalendarGrid(uiState.taskCalYear, uiState.taskCalMonth);
+
+  // Build map of dateKey -> { total, done, hasEvent, hasOverdue }
+  const dateMap = new Map();
+  for (const t of tasks) {
+    if (!dateMap.has(t.dueDate)) {
+      dateMap.set(t.dueDate, { total: 0, done: 0, hasEvent: false, hasPending: false });
+    }
+    const info = dateMap.get(t.dueDate);
+    info.total++;
+    if (t.status === 'done') info.done++;
+    else info.hasPending = true;
+    if (t.kind === 'event') info.hasEvent = true;
+  }
+
+  const calHeadDays = DAY_SHORT_ID.map((d) => `<span class="mcal-weekday">${d}</span>`).join('');
+  const calCellsHtml = gridCells.map((cell) => {
+    const info = dateMap.get(cell.dateKey);
+    const isSelected = uiState.taskCalSelectedDate === cell.dateKey;
+    let stateClass = '';
+    if (info) {
+      if (info.done === info.total) stateClass = 'cal-done';
+      else if (cell.dateKey < todayKey && info.hasPending) stateClass = 'cal-missed';
+      else stateClass = 'cal-scheduled';
+    }
+    const cls = [
+      'mcal-cell',
+      !cell.inCurrentMonth ? 'is-outside' : '',
+      cell.isToday ? 'is-today' : '',
+      isSelected ? 'is-selected' : '',
+      stateClass,
+    ].filter(Boolean).join(' ');
+
+    return `
+      <button type="button" class="${cls}" data-action="task-cal-select" data-date="${cell.dateKey}" aria-label="${formatLongDateID(cell.dateKey)}${info ? `, ${info.total} agenda` : ''}" aria-pressed="${isSelected}">
+        <span>${cell.dayNum}</span>
+        ${info ? `<span class="mcal-dot ${info.hasEvent ? 'is-event' : ''}" aria-hidden="true"></span>` : ''}
+      </button>
+    `;
+  }).join('');
+
+  // Filter tasks list
+  let filtered = tasks;
+  if (uiState.taskCalSelectedDate) {
+    filtered = filtered.filter((t) => t.dueDate === uiState.taskCalSelectedDate);
+  } else if (uiState.taskFilter === 'task') {
+    filtered = filtered.filter((t) => t.kind === 'task' && t.status !== 'done');
+  } else if (uiState.taskFilter === 'event') {
+    filtered = filtered.filter((t) => t.kind === 'event' && t.status !== 'done');
+  } else if (uiState.taskFilter === 'upcoming') {
+    filtered = filtered.filter((t) => t.status !== 'done' && t.dueDate >= todayKey);
+  } else if (uiState.taskFilter === 'done') {
+    filtered = filtered.filter((t) => t.status === 'done');
+  }
+
+  // Sort: pending first, then dueDate ascending
+  filtered = [...filtered].sort((a, b) => {
+    const aDone = a.status === 'done' ? 1 : 0;
+    const bDone = b.status === 'done' ? 1 : 0;
+    if (aDone !== bDone) return aDone - bDone;
+    return a.dueDate.localeCompare(b.dueDate) || (a.startTime || '99:99').localeCompare(b.startTime || '99:99');
+  });
+
+  const filterPills = [
+    { id: 'all', label: 'Semua' },
+    { id: 'task', label: 'Tugas' },
+    { id: 'event', label: 'Event' },
+    { id: 'upcoming', label: 'Mendatang' },
+    { id: 'done', label: 'Selesai' },
+  ].map((fp) => `
+    <button type="button" class="filter-pill ${!uiState.taskCalSelectedDate && uiState.taskFilter === fp.id ? 'active' : ''}" data-action="filter-task" data-filter="${fp.id}">
+      ${fp.label}
+    </button>
+  `).join('');
+
+  const listHtml = filtered.length === 0
+    ? `
+      <div class="empty-state">
+        <div class="empty-state-icon">${renderIcon('calendar', 24)}</div>
+        <h3>${uiState.taskCalSelectedDate ? `Tidak ada agenda pada ${formatShortDateID(uiState.taskCalSelectedDate)}` : 'Belum ada tugas atau event'}</h3>
+        <p>Tambahkan tugas sekali jalan atau jadwalkan event pentingmu di sini.</p>
+        <button type="button" class="btn btn-primary" data-action="open-create-task" data-date="${uiState.taskCalSelectedDate || todayKey}">
+          ${renderIcon('plus', 16)}
+          <span>Tambah Tugas / Event</span>
+        </button>
+      </div>
+    `
+    : `<div class="habit-list">${filtered.map((t) => renderTaskCard(t, { showDate: !uiState.taskCalSelectedDate, isOverdue: t.status !== 'done' && t.dueDate < todayKey })).join('')}</div>`;
+
+  return `
+    <section class="mcal-card" aria-label="Kalender bulanan tugas dan event">
+      <div class="mcal-header">
+        <button type="button" class="strip-arrow-btn" data-action="task-cal-prev" aria-label="Bulan sebelumnya">
+          ${renderIcon('chevron-left', 16, 2.3)}
+        </button>
+        <div class="mcal-title-wrap">
+          <span class="mcal-month">${monthInfo.monthName}</span>
+          <span class="mcal-year">${monthInfo.year}</span>
+        </div>
+        <button type="button" class="strip-arrow-btn" data-action="task-cal-next" aria-label="Bulan berikutnya">
+          ${renderIcon('chevron-right', 16, 2.3)}
+        </button>
+      </div>
+      <div class="mcal-weekdays">${calHeadDays}</div>
+      <div class="mcal-grid">${calCellsHtml}</div>
+      ${uiState.taskCalSelectedDate ? `
+        <div class="mcal-selected-bar">
+          <span>Menampilkan: <strong>${formatLongDateID(uiState.taskCalSelectedDate)}</strong></span>
+          <div style="display:flex;gap:8px;align-items:center">
+            <button type="button" class="squircle-footer-action" data-action="open-create-task" data-date="${uiState.taskCalSelectedDate}">${renderIcon('plus', 13, 2.5)} Tambah</button>
+            <button type="button" class="squircle-footer-action" data-action="task-cal-clear">Semua</button>
+          </div>
+        </div>
+      ` : ''}
+    </section>
+
+    <div class="filter-bar" role="tablist" aria-label="Filter tugas dan event">
+      ${filterPills}
+    </div>
+
+    ${listHtml}
   `;
 }
 
@@ -676,6 +968,39 @@ function renderAnalyticsView() {
         ${breakdownHtml}
       </div>
     </section>
+
+    ${(() => {
+      const weekStart = report.weekDates[0];
+      const weekEnd = report.weekDates[report.weekDates.length - 1];
+      const todayKey = getTodayKey();
+      const allTasks = store.getActiveTasks();
+      const weekTasks = allTasks.filter((t) => t.dueDate >= weekStart && t.dueDate <= weekEnd);
+      const weekDone = weekTasks.filter((t) => t.status === 'done').length;
+      const weekPending = weekTasks.filter((t) => t.status !== 'done').length;
+      const overdue = allTasks.filter((t) => t.status !== 'done' && t.dueDate < todayKey).length;
+      return `
+        <section class="insights-card" style="margin-top:14px" aria-label="Ringkasan tugas dan event minggu ini">
+          <div class="chart-card-head" style="margin-bottom:10px">
+            <h2 class="card-heading">Tugas & Event Minggu Ini</h2>
+            <button type="button" class="squircle-footer-action" data-action="go-tasks-tab">Lihat semua</button>
+          </div>
+          <div class="task-analytics-row">
+            <div class="task-stat-pill">
+              <span class="task-stat-num accent">${weekDone}</span>
+              <span class="task-stat-lbl">Selesai</span>
+            </div>
+            <div class="task-stat-pill">
+              <span class="task-stat-num">${weekPending}</span>
+              <span class="task-stat-lbl">Terjadwal</span>
+            </div>
+            <div class="task-stat-pill">
+              <span class="task-stat-num ${overdue > 0 ? 'danger' : ''}">${overdue}</span>
+              <span class="task-stat-lbl">Terlambat</span>
+            </div>
+          </div>
+        </section>
+      `;
+    })()}
   `;
 
   // Position floating tooltip over active bar
@@ -859,11 +1184,29 @@ function renderSettingsView() {
 }
 
 // ============================================================================
-// Bottom Sheet Modal: Pengubahan Cepat 1-Klik & Tambah Habit
+// Bottom Sheet Modal: Habit, Tugas/Event, & Detail Kalender Habit
 // ============================================================================
+function showSheetModal(focusSelector = null) {
+  const backdrop = document.getElementById('habit-sheet-backdrop');
+  if (backdrop) {
+    backdrop.classList.add('open');
+    backdrop.setAttribute('aria-hidden', 'false');
+    document.body.style.overflow = 'hidden';
+    if (focusSelector) {
+      setTimeout(() => {
+        const el = document.querySelector(focusSelector);
+        if (el) el.focus();
+      }, 150);
+    }
+  }
+}
+
 function openHabitSheet(habitId = null, dateKey = uiState.selectedDate) {
   const existing = habitId ? store.getHabitById(habitId) : null;
+  uiState.sheetMode = 'habit';
   uiState.sheetHabitId = existing ? existing.id : null;
+  uiState.sheetTaskId = null;
+  uiState.detailHabitId = null;
   uiState.sheetDateKey = dateKey;
   uiState.sheetForm = existing
     ? {
@@ -888,17 +1231,76 @@ function openHabitSheet(habitId = null, dateKey = uiState.selectedDate) {
       };
 
   renderHabitSheet();
+  showSheetModal(existing ? null : '#habit-name-input');
+}
 
-  const backdrop = document.getElementById('habit-sheet-backdrop');
-  if (backdrop) {
-    backdrop.classList.add('open');
-    backdrop.setAttribute('aria-hidden', 'false');
-    document.body.style.overflow = 'hidden';
-    setTimeout(() => {
-      const nameInput = document.getElementById('habit-name-input');
-      if (nameInput && !existing) nameInput.focus();
-    }, 150);
-  }
+function openTaskSheet(taskId = null, defaultKind = 'task', dateKey = uiState.selectedDate) {
+  const existing = taskId ? store.getTaskById(taskId) : null;
+  const kind = existing ? existing.kind : (defaultKind === 'event' ? 'event' : 'task');
+  uiState.sheetMode = 'task';
+  uiState.sheetTaskId = existing ? existing.id : null;
+  uiState.sheetHabitId = null;
+  uiState.detailHabitId = null;
+  uiState.sheetDateKey = dateKey || getTodayKey();
+  uiState.sheetTaskForm = existing
+    ? {
+        kind: existing.kind,
+        title: existing.title,
+        category: existing.category || 'Produktivitas',
+        icon: existing.icon || (kind === 'event' ? 'calendar' : 'check-square'),
+        color: existing.color || (kind === 'event' ? '#F97316' : '#1D6FE2'),
+        dueDate: existing.dueDate || getTodayKey(),
+        startTime: existing.startTime || '',
+        endTime: existing.endTime || '',
+        location: existing.location || '',
+        priority: existing.priority || 'normal',
+        subtasks: (existing.subtasks || []).map((s) => ({ ...s })),
+        note: existing.note || '',
+      }
+    : {
+        kind,
+        title: '',
+        category: 'Produktivitas',
+        icon: kind === 'event' ? 'calendar' : 'check-square',
+        color: kind === 'event' ? '#F97316' : '#1D6FE2',
+        dueDate: dateKey || getTodayKey(),
+        startTime: kind === 'event' ? '09:00' : '',
+        endTime: kind === 'event' ? '10:00' : '',
+        location: '',
+        priority: 'normal',
+        subtasks: [],
+        note: '',
+      };
+
+  renderTaskSheet();
+  showSheetModal(existing ? null : '#task-title-input');
+}
+
+function openHabitDetailSheet(habitId, initialTab = 'calendar') {
+  const habit = store.getHabitById(habitId);
+  if (!habit) return;
+  const anchor = parseDateKey(uiState.selectedDate || getTodayKey());
+  uiState.sheetMode = 'habit-detail';
+  uiState.detailHabitId = habit.id;
+  uiState.detailTab = initialTab;
+  uiState.detailCalYear = anchor.getFullYear();
+  uiState.detailCalMonth = anchor.getMonth();
+  uiState.detailSelectedDate = uiState.selectedDate || getTodayKey();
+  uiState.sheetHabitId = habit.id;
+  uiState.sheetDateKey = uiState.detailSelectedDate;
+  uiState.sheetForm = {
+    name: habit.name,
+    category: habit.category || 'Kesehatan',
+    icon: habit.icon || 'sparkles',
+    color: habit.color || HABIT_COLORS[0].hex,
+    frequencyDays: [...(habit.frequencyDays || [0, 1, 2, 3, 4, 5, 6])],
+    targetCount: habit.targetCount || 1,
+    unit: habit.unit || 'kali',
+    reminderTime: habit.reminderTime || '',
+  };
+
+  renderHabitDetailSheet();
+  showSheetModal(null);
 }
 
 function closeHabitSheet() {
@@ -909,17 +1311,34 @@ function closeHabitSheet() {
   }
   document.body.style.overflow = '';
   uiState.sheetHabitId = null;
+  uiState.sheetTaskId = null;
+  uiState.detailHabitId = null;
 }
 
-function renderHabitSheet() {
-  const titleEl = document.getElementById('sheet-title');
-  const bodyEl = document.getElementById('habit-sheet-body');
-  if (!titleEl || !bodyEl || !uiState.sheetForm) return;
+function renderActiveSheet() {
+  if (uiState.sheetMode === 'habit-detail') return renderHabitDetailSheet();
+  if (uiState.sheetMode === 'task') return renderTaskSheet();
+  return renderHabitSheet();
+}
 
-  const isEdit = Boolean(uiState.sheetHabitId);
+function renderCreateTypeSwitcher(activeType) {
+  return `
+    <div class="create-type-switcher" role="tablist" aria-label="Pilih jenis aktivitas">
+      <button type="button" class="create-type-btn ${activeType === 'habit' ? 'active' : ''}" data-sheet-action="switch-create-kind" data-kind="habit">
+        ${renderIcon('sparkles', 14, 2.2)} Habit
+      </button>
+      <button type="button" class="create-type-btn ${activeType === 'task' ? 'active' : ''}" data-sheet-action="switch-create-kind" data-kind="task">
+        ${renderIcon('check-square', 14, 2.2)} Tugas
+      </button>
+      <button type="button" class="create-type-btn ${activeType === 'event' ? 'active' : ''}" data-sheet-action="switch-create-kind" data-kind="event">
+        ${renderIcon('calendar', 14, 2.2)} Event
+      </button>
+    </div>
+  `;
+}
+
+function buildHabitFormInnerHtml({ isEdit, showCreateSwitcher = false }) {
   const f = uiState.sheetForm;
-  titleEl.textContent = isEdit ? 'Pengubahan Cepat Habit' : 'Tambah Habit Baru';
-
   let quickStatusHtml = '';
   if (isEdit) {
     const habit = store.getHabitById(uiState.sheetHabitId);
@@ -1008,7 +1427,8 @@ function renderHabitSheet() {
 
   const catOptions = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${f.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
 
-  bodyEl.innerHTML = `
+  return `
+    ${showCreateSwitcher ? renderCreateTypeSwitcher('habit') : ''}
     ${quickStatusHtml}
     <form id="habit-sheet-form">
       <div class="form-group">
@@ -1075,6 +1495,344 @@ function renderHabitSheet() {
   `;
 }
 
+function renderHabitSheet() {
+  const titleEl = document.getElementById('sheet-title');
+  const bodyEl = document.getElementById('habit-sheet-body');
+  if (!titleEl || !bodyEl || !uiState.sheetForm) return;
+
+  const isEdit = Boolean(uiState.sheetHabitId);
+  titleEl.textContent = isEdit ? 'Pengubahan Cepat Habit' : 'Tambah Aktivitas Baru';
+  bodyEl.innerHTML = buildHabitFormInnerHtml({ isEdit, showCreateSwitcher: !isEdit });
+}
+
+function renderTaskSheet() {
+  const titleEl = document.getElementById('sheet-title');
+  const bodyEl = document.getElementById('habit-sheet-body');
+  if (!titleEl || !bodyEl || !uiState.sheetTaskForm) return;
+
+  const isEdit = Boolean(uiState.sheetTaskId);
+  const f = uiState.sheetTaskForm;
+  const isEvent = f.kind === 'event';
+  const existingTask = isEdit ? store.getTaskById(uiState.sheetTaskId) : null;
+  const isDone = existingTask ? existingTask.status === 'done' : false;
+
+  titleEl.textContent = isEdit
+    ? (isEvent ? 'Ubah Event' : 'Ubah Tugas')
+    : 'Tambah Aktivitas Baru';
+
+  const quickStatusHtml = isEdit
+    ? `
+      <div class="quick-status-row" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <button type="button" class="quick-status-btn ${isDone ? 'active' : ''}" data-sheet-action="set-task-status" data-status="done">
+          ${renderIcon('check', 14, 2.5)} Selesai
+        </button>
+        <button type="button" class="quick-status-btn ${!isDone ? 'active' : ''}" data-sheet-action="set-task-status" data-status="pending">
+          ${renderIcon('clock', 14, 2.3)} Belum Selesai
+        </button>
+      </div>
+    `
+    : '';
+
+  const timePresets = [
+    { label: '09:00', value: '09:00' },
+    { label: '13:00', value: '13:00' },
+    { label: '16:00', value: '16:00' },
+    { label: '20:00', value: '20:00' },
+    { label: 'Tanpa Jam', value: '' },
+  ];
+  const timePresetHtml = timePresets.map((tp) => `
+    <button type="button" class="time-chip ${(f.startTime || '') === tp.value ? 'active' : ''}" data-sheet-action="pick-task-time" data-time="${tp.value}">
+      ${tp.label}
+    </button>
+  `).join('');
+
+  const priorityHtml = [
+    { id: 'normal', label: 'Normal' },
+    { id: 'penting', label: 'Penting' },
+    { id: 'mendesak', label: 'Mendesak' },
+  ].map((p) => `
+    <button type="button" class="priority-pick-btn priority-${p.id} ${f.priority === p.id ? 'active' : ''}" data-sheet-action="pick-priority" data-priority="${p.id}">
+      ${renderIcon('flag', 12, 2.3)} ${p.label}
+    </button>
+  `).join('');
+
+  const taskIconKeys = ['check-square', 'calendar', 'flag', 'wallet', 'book', 'code', 'pen', 'target', 'heart', 'dumbbell', 'coffee', 'sparkles'];
+  const iconButtons = taskIconKeys.map((key) => `
+    <button type="button" class="icon-pick-btn ${f.icon === key ? 'active' : ''}" data-sheet-action="pick-task-icon" data-icon="${key}" aria-label="Ikon ${key}">
+      ${renderIcon(key, 17, 2.1)}
+    </button>
+  `).join('');
+
+  const colorButtons = HABIT_COLORS.map((c) => `
+    <button type="button" class="color-swatch-btn ${f.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" style="background:${c.hex}" data-sheet-action="pick-task-color" data-color="${c.hex}" aria-label="Warna ${c.id}">
+      ${f.color.toLowerCase() === c.hex.toLowerCase() ? renderIcon('check', 14, 2.8) : ''}
+    </button>
+  `).join('');
+
+  const catOptions = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}" ${f.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('');
+
+  const subtasksHtml = (f.subtasks || []).map((st, idx) => `
+    <div class="subtask-draft-row">
+      <button type="button" class="subtask-check-btn ${st.done ? 'is-done' : ''}" data-sheet-action="toggle-subtask-draft" data-idx="${idx}" aria-label="Tandai sub-tugas">
+        ${st.done ? renderIcon('check', 12, 2.8) : ''}
+      </button>
+      <span class="subtask-draft-text ${st.done ? 'is-done' : ''}">${escapeHtml(st.title)}</span>
+      <button type="button" class="quick-edit-btn" data-sheet-action="remove-subtask-draft" data-idx="${idx}" aria-label="Hapus sub-tugas">
+        ${renderIcon('x', 14, 2.2)}
+      </button>
+    </div>
+  `).join('');
+
+  bodyEl.innerHTML = `
+    ${!isEdit ? renderCreateTypeSwitcher(f.kind) : ''}
+    ${quickStatusHtml}
+    <form id="task-sheet-form">
+      <div class="form-group">
+        <label class="form-label" for="task-title-input">${isEvent ? 'Nama Event / Acara' : 'Judul Tugas'}</label>
+        <input type="text" id="task-title-input" class="form-input" value="${escapeHtml(f.title)}" placeholder="${isEvent ? 'Contoh: Rapat Tim Mingguan' : 'Contoh: Kirim laporan bulanan'}" required maxlength="80" />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="task-date-input">${isEvent ? 'Tanggal Acara' : 'Tanggal Jatuh Tempo'}</label>
+          <input type="date" id="task-date-input" class="form-input" value="${escapeHtml(f.dueDate)}" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="task-category-input">Kategori</label>
+          <select id="task-category-input" class="form-input">${catOptions}</select>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="task-start-input">${isEvent ? 'Jam Mulai' : 'Waktu (Opsional)'}</label>
+          <input type="time" id="task-start-input" class="form-input" value="${escapeHtml(f.startTime)}" />
+        </div>
+        ${isEvent ? `
+          <div class="form-group">
+            <label class="form-label" for="task-end-input">Jam Selesai</label>
+            <input type="time" id="task-end-input" class="form-input" value="${escapeHtml(f.endTime)}" />
+          </div>
+        ` : `
+          <div class="form-group">
+            <label class="form-label">Jenis</label>
+            <button type="button" class="btn btn-secondary btn-block" style="height:42px" data-sheet-action="toggle-task-kind">
+              ${renderIcon('calendar', 14, 2.2)} Ubah ke Event
+            </button>
+          </div>
+        `}
+      </div>
+
+      <div class="form-group">
+        <div class="time-preset-chips" role="group" aria-label="Chip waktu cepat">
+          ${timePresetHtml}
+        </div>
+      </div>
+
+      ${isEvent ? `
+        <div class="form-group">
+          <label class="form-label" for="task-location-input">Lokasi / Tautan (Opsional)</label>
+          <input type="text" id="task-location-input" class="form-input" value="${escapeHtml(f.location)}" placeholder="Contoh: Google Meet / Ruang Rapat 2" maxlength="80" />
+        </div>
+      ` : ''}
+
+      <div class="form-group">
+        <label class="form-label">Prioritas</label>
+        <div class="priority-picker">${priorityHtml}</div>
+      </div>
+
+      ${!isEvent ? `
+        <div class="form-group">
+          <label class="form-label">Sub-tugas (${(f.subtasks || []).length})</label>
+          <div class="subtask-draft-list">${subtasksHtml}</div>
+          <div class="subtask-add-row">
+            <input type="text" id="subtask-new-input" class="form-input" placeholder="Tambah langkah kecil..." maxlength="60" />
+            <button type="button" class="btn btn-secondary" data-sheet-action="add-subtask-draft">${renderIcon('plus', 15, 2.4)}</button>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="form-group">
+        <label class="form-label" for="task-note-input">Catatan (Opsional)</label>
+        <textarea id="task-note-input" class="form-input form-textarea" rows="2" placeholder="Tambahkan detail singkat...">${escapeHtml(f.note)}</textarea>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Warna Kartu</label>
+        <div class="color-picker">${colorButtons}</div>
+      </div>
+
+      <div class="form-group">
+        <label class="form-label">Ikon</label>
+        <div class="icon-picker" style="grid-template-columns:repeat(6,minmax(0,1fr))">${iconButtons}</div>
+      </div>
+
+      <div class="btn-row" style="margin-top:16px">
+        ${isEdit ? `
+          <button type="button" class="btn btn-danger" data-sheet-action="delete-task">
+            ${renderIcon('trash', 15, 2.2)}
+            <span>Hapus</span>
+          </button>
+        ` : ''}
+        <button type="submit" class="btn btn-primary" style="flex:2">
+          ${renderIcon('check', 16, 2.5)}
+          <span>${isEdit ? 'Simpan Perubahan' : (isEvent ? 'Simpan Event' : 'Simpan Tugas')}</span>
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+// HabitNow-Style Detail Sheet: Kalender | Statistik | Ubah + Streak + Notes
+function renderHabitDetailSheet() {
+  const titleEl = document.getElementById('sheet-title');
+  const bodyEl = document.getElementById('habit-sheet-body');
+  const habit = store.getHabitById(uiState.detailHabitId);
+  if (!titleEl || !bodyEl || !habit) return;
+
+  titleEl.textContent = habit.name;
+  const colorStyle = getHabitColorStyle(habit.color);
+
+  const tabsHtml = `
+    <div class="detail-tabs" role="tablist" aria-label="Tab detail habit">
+      <button type="button" class="detail-tab-btn ${uiState.detailTab === 'calendar' ? 'active' : ''}" data-sheet-action="detail-tab" data-tab="calendar" role="tab" aria-selected="${uiState.detailTab === 'calendar'}">Kalender</button>
+      <button type="button" class="detail-tab-btn ${uiState.detailTab === 'stats' ? 'active' : ''}" data-sheet-action="detail-tab" data-tab="stats" role="tab" aria-selected="${uiState.detailTab === 'stats'}">Statistik</button>
+      <button type="button" class="detail-tab-btn ${uiState.detailTab === 'edit' ? 'active' : ''}" data-sheet-action="detail-tab" data-tab="edit" role="tab" aria-selected="${uiState.detailTab === 'edit'}">Ubah</button>
+    </div>
+  `;
+
+  if (uiState.detailTab === 'edit') {
+    bodyEl.innerHTML = `${tabsHtml}${buildHabitFormInnerHtml({ isEdit: true, showCreateSwitcher: false })}`;
+    return;
+  }
+
+  const streak = computeHabitStreak(habit, (hid, dk) => store.getLog(hid, dk));
+  const rate14 = computeHabitCompletionRate(habit, (hid, dk) => store.getLog(hid, dk), 14);
+  const rate30 = computeHabitCompletionRate(habit, (hid, dk) => store.getLog(hid, dk), 30);
+
+  if (uiState.detailTab === 'stats') {
+    const totalDoneAll = Object.values(store.state.logs).filter(
+      (l) => l && !l.deletedAt && l.habitId === habit.id && l.status === 'done'
+    ).length;
+
+    bodyEl.innerHTML = `
+      ${tabsHtml}
+      <div class="detail-stats-grid" style="${colorStyle}">
+        <div class="detail-stat-box">
+          <span class="detail-stat-lbl">Streak Aktif</span>
+          <strong class="detail-stat-val accent">${streak} hari</strong>
+        </div>
+        <div class="detail-stat-box">
+          <span class="detail-stat-lbl">Total Selesai</span>
+          <strong class="detail-stat-val">${totalDoneAll} kali</strong>
+        </div>
+        <div class="detail-stat-box">
+          <span class="detail-stat-lbl">Konsistensi 14 Hr</span>
+          <strong class="detail-stat-val">${rate14}%</strong>
+        </div>
+        <div class="detail-stat-box">
+          <span class="detail-stat-lbl">Konsistensi 30 Hr</span>
+          <strong class="detail-stat-val">${rate30}%</strong>
+        </div>
+      </div>
+      <div class="detail-info-card">
+        <div><strong>Kategori:</strong> ${escapeHtml(habit.category || 'Kesehatan')}</div>
+        <div><strong>Jadwal:</strong> ${escapeHtml(formatScheduleLabel(habit.frequencyDays))}</div>
+        <div><strong>Target:</strong> ${habit.targetCount} ${escapeHtml(habit.unit)}/hari${habit.reminderTime ? ` • Pengingat ${escapeHtml(habit.reminderTime)}` : ''}</div>
+      </div>
+    `;
+    return;
+  }
+
+  // Tab: Kalender (matching reference screenshot: Monthly Calendar + Streak Card + Notes Card)
+  const monthInfo = formatMonthYearID(uiState.detailCalYear, uiState.detailCalMonth);
+  const gridCells = getMonthCalendarGrid(uiState.detailCalYear, uiState.detailCalMonth);
+  const todayKey = getTodayKey();
+  const createdKey = (habit.createdAt || '').slice(0, 10) || addDays(todayKey, -30);
+
+  const calHeadDays = DAY_SHORT_ID.map((d) => `<span class="mcal-weekday">${d}</span>`).join('');
+  const calCellsHtml = gridCells.map((cell) => {
+    const log = store.getLog(habit.id, cell.dateKey);
+    const status = log ? log.status : 'none';
+    const scheduled = isHabitScheduledOn(habit, cell.dateKey);
+    const isSelected = uiState.detailSelectedDate === cell.dateKey;
+
+    let stateClass = '';
+    if (status === 'done') {
+      stateClass = 'cal-done';
+    } else if (status === 'partial') {
+      stateClass = 'cal-partial';
+    } else if (status === 'skipped' || (cell.inCurrentMonth && !cell.isFuture && cell.dateKey < todayKey && cell.dateKey >= createdKey && scheduled)) {
+      stateClass = 'cal-missed';
+    }
+
+    const cls = [
+      'mcal-cell',
+      !cell.inCurrentMonth ? 'is-outside' : '',
+      cell.isToday ? 'is-today' : '',
+      isSelected ? 'is-selected' : '',
+      stateClass,
+    ].filter(Boolean).join(' ');
+
+    return `
+      <button type="button" class="${cls}" data-sheet-action="detail-cal-day" data-date="${cell.dateKey}" aria-label="${formatLongDateID(cell.dateKey)}: ${status}" aria-pressed="${status === 'done'}">
+        <span>${cell.dayNum}</span>
+        ${log && log.note ? '<span class="mcal-note-dot" aria-hidden="true"></span>' : ''}
+      </button>
+    `;
+  }).join('');
+
+  const selectedLog = store.getLog(habit.id, uiState.detailSelectedDate);
+  const selectedNote = selectedLog?.note || '';
+
+  bodyEl.innerHTML = `
+    ${tabsHtml}
+    <div class="mcal-card mcal-in-sheet" style="${colorStyle}">
+      <div class="mcal-header">
+        <button type="button" class="strip-arrow-btn" data-sheet-action="detail-cal-prev" aria-label="Bulan sebelumnya">
+          ${renderIcon('chevron-left', 16, 2.3)}
+        </button>
+        <div class="mcal-title-wrap">
+          <span class="mcal-month">${monthInfo.monthName}</span>
+          <span class="mcal-year">${monthInfo.year}</span>
+        </div>
+        <button type="button" class="strip-arrow-btn" data-sheet-action="detail-cal-next" aria-label="Bulan berikutnya">
+          ${renderIcon('chevron-right', 16, 2.3)}
+        </button>
+      </div>
+      <div class="mcal-weekdays">${calHeadDays}</div>
+      <div class="mcal-grid">${calCellsHtml}</div>
+      <p class="mcal-legend">
+        <span><i class="legend-dot done"></i>Selesai</span>
+        <span><i class="legend-dot missed"></i>Terlewat</span>
+        <span style="margin-left:auto;color:var(--text-muted)">Ketuk tgl untuk ubah</span>
+      </p>
+    </div>
+
+    <!-- Streak Card (matching screenshot) -->
+    <div class="detail-streak-card">
+      <span class="detail-card-icon" aria-hidden="true">${renderIcon('link', 17, 2.2)}</span>
+      <div class="detail-streak-center">
+        <span class="detail-pill-tag">Streak</span>
+        <strong class="detail-streak-value">${streak} HARI</strong>
+      </div>
+      <span class="detail-card-icon" style="opacity:0" aria-hidden="true">${renderIcon('link', 17, 2.2)}</span>
+    </div>
+
+    <!-- Notes Card (matching screenshot) -->
+    <div class="detail-notes-card">
+      <div class="detail-notes-head">
+        <span class="detail-card-icon" aria-hidden="true">${renderIcon('sticky-note', 16, 2.2)}</span>
+        <span class="detail-pill-tag">Catatan • ${formatShortDateID(uiState.detailSelectedDate)}</span>
+      </div>
+      <div class="detail-notes-form">
+        <input type="text" id="detail-note-input" class="form-input" value="${escapeHtml(selectedNote)}" placeholder="Tulis catatan singkat untuk tanggal ini..." maxlength="140" />
+        <button type="button" class="btn btn-primary" data-sheet-action="save-habit-note">Simpan</button>
+      </div>
+    </div>
+  `;
+}
+
 function captureFormFieldsIntoState() {
   if (!uiState.sheetForm) return;
   const name = document.getElementById('habit-name-input');
@@ -1087,6 +1845,24 @@ function captureFormFieldsIntoState() {
   if (time) uiState.sheetForm.reminderTime = time.value;
   if (target) uiState.sheetForm.targetCount = Math.max(1, Number(target.value) || 1);
   if (unit) uiState.sheetForm.unit = unit.value;
+}
+
+function captureTaskFormFieldsIntoState() {
+  if (!uiState.sheetTaskForm) return;
+  const title = document.getElementById('task-title-input');
+  const date = document.getElementById('task-date-input');
+  const cat = document.getElementById('task-category-input');
+  const start = document.getElementById('task-start-input');
+  const end = document.getElementById('task-end-input');
+  const loc = document.getElementById('task-location-input');
+  const note = document.getElementById('task-note-input');
+  if (title) uiState.sheetTaskForm.title = title.value;
+  if (date) uiState.sheetTaskForm.dueDate = date.value;
+  if (cat) uiState.sheetTaskForm.category = cat.value;
+  if (start) uiState.sheetTaskForm.startTime = start.value;
+  if (end) uiState.sheetTaskForm.endTime = end.value;
+  if (loc) uiState.sheetTaskForm.location = loc.value;
+  if (note) uiState.sheetTaskForm.note = note.value;
 }
 
 // ============================================================================
@@ -1147,7 +1923,11 @@ function setupEvents() {
 
   // FAB (+)
   document.getElementById('fab-add-habit')?.addEventListener('click', () => {
-    openHabitSheet(null, uiState.selectedDate);
+    if (uiState.activeTab === 'habits' && uiState.activitySubTab === 'tasks') {
+      openTaskSheet(null, 'task', uiState.taskCalSelectedDate || uiState.selectedDate);
+    } else {
+      openHabitSheet(null, uiState.selectedDate);
+    }
   });
 
   // Undo Toast Button
@@ -1168,12 +1948,162 @@ function setupEvents() {
     if (!btn) return;
     const action = btn.dataset.sheetAction;
 
+    // 3-type creation switcher (Habit | Tugas | Event)
+    if (action === 'switch-create-kind') {
+      const kind = btn.dataset.kind;
+      const dateKey = uiState.sheetDateKey || uiState.selectedDate || getTodayKey();
+      if (kind === 'habit') {
+        openHabitSheet(null, dateKey);
+      } else {
+        openTaskSheet(null, kind === 'event' ? 'event' : 'task', dateKey);
+      }
+      return;
+    }
+
+    // Habit Detail Sheet (Kalender | Statistik | Ubah)
+    if (action === 'detail-tab' && uiState.detailHabitId) {
+      uiState.detailTab = btn.dataset.tab;
+      renderHabitDetailSheet();
+      return;
+    }
+
+    if ((action === 'detail-cal-prev' || action === 'detail-cal-next') && uiState.detailHabitId) {
+      const delta = action === 'detail-cal-prev' ? -1 : 1;
+      const next = new Date(uiState.detailCalYear, uiState.detailCalMonth + delta, 1, 12);
+      uiState.detailCalYear = next.getFullYear();
+      uiState.detailCalMonth = next.getMonth();
+      renderHabitDetailSheet();
+      return;
+    }
+
+    if (action === 'detail-cal-day' && uiState.detailHabitId) {
+      const dateKey = btn.dataset.date;
+      const snap = store.cloneSnapshot();
+      uiState.detailSelectedDate = dateKey;
+      uiState.sheetDateKey = dateKey;
+      const res = store.toggleHabitCheck(uiState.detailHabitId, dateKey);
+      renderHabitDetailSheet();
+      if (res.habit) {
+        const msg = res.action === 'checked'
+          ? `${res.habit.name} (${formatShortDateID(dateKey)}) selesai`
+          : `${res.habit.name} (${formatShortDateID(dateKey)}) dibatalkan`;
+        showUndoToast(msg, snap, true);
+        supabaseSync.scheduleSync();
+      }
+      return;
+    }
+
+    if (action === 'save-habit-note' && uiState.detailHabitId) {
+      const input = document.getElementById('detail-note-input');
+      const noteText = input ? input.value : '';
+      const snap = store.cloneSnapshot();
+      store.setLogNote(uiState.detailHabitId, uiState.detailSelectedDate, noteText);
+      renderHabitDetailSheet();
+      showUndoToast(`Catatan ${formatShortDateID(uiState.detailSelectedDate)} disimpan`, snap, true);
+      supabaseSync.scheduleSync();
+      return;
+    }
+
+    // Task / Event Sheet Actions
+    if (action === 'set-task-status' && uiState.sheetTaskId) {
+      const snap = store.cloneSnapshot();
+      const targetStatus = btn.dataset.status === 'done' ? 'done' : 'pending';
+      const task = store.getTaskById(uiState.sheetTaskId);
+      store.updateTask(uiState.sheetTaskId, {
+        status: targetStatus,
+        completedAt: targetStatus === 'done' ? new Date().toISOString() : null,
+      });
+      renderTaskSheet();
+      showUndoToast(`"${task?.title || 'Tugas'}" ditandai ${targetStatus === 'done' ? 'selesai' : 'belum selesai'}`, snap, true);
+      supabaseSync.scheduleSync();
+      return;
+    }
+
+    if (action === 'pick-task-time' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      uiState.sheetTaskForm.startTime = btn.dataset.time || '';
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'pick-priority' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      uiState.sheetTaskForm.priority = btn.dataset.priority || 'normal';
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'pick-task-icon' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      uiState.sheetTaskForm.icon = btn.dataset.icon;
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'pick-task-color' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      uiState.sheetTaskForm.color = btn.dataset.color;
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'toggle-task-kind' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      const nextKind = uiState.sheetTaskForm.kind === 'event' ? 'task' : 'event';
+      uiState.sheetTaskForm.kind = nextKind;
+      if (nextKind === 'event' && uiState.sheetTaskForm.icon === 'check-square') {
+        uiState.sheetTaskForm.icon = 'calendar';
+      }
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'add-subtask-draft' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      const inp = document.getElementById('subtask-new-input');
+      const text = inp ? inp.value.trim() : '';
+      if (!text) return;
+      uiState.sheetTaskForm.subtasks.push({ id: `sub_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, title: text, done: false });
+      renderTaskSheet();
+      setTimeout(() => document.getElementById('subtask-new-input')?.focus(), 50);
+      return;
+    }
+
+    if (action === 'toggle-subtask-draft' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      const idx = Number(btn.dataset.idx);
+      if (uiState.sheetTaskForm.subtasks[idx]) {
+        uiState.sheetTaskForm.subtasks[idx].done = !uiState.sheetTaskForm.subtasks[idx].done;
+      }
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'remove-subtask-draft' && uiState.sheetTaskForm) {
+      captureTaskFormFieldsIntoState();
+      const idx = Number(btn.dataset.idx);
+      uiState.sheetTaskForm.subtasks.splice(idx, 1);
+      renderTaskSheet();
+      return;
+    }
+
+    if (action === 'delete-task' && uiState.sheetTaskId) {
+      const snap = store.cloneSnapshot();
+      const task = store.getTaskById(uiState.sheetTaskId);
+      store.deleteTask(uiState.sheetTaskId);
+      closeHabitSheet();
+      showUndoToast(`"${task?.title || 'Tugas'}" dihapus`, snap, true);
+      supabaseSync.scheduleSync();
+      return;
+    }
+
+    // Habit Sheet Actions (also work inside Detail -> Ubah tab)
     if (action === 'set-status' && uiState.sheetHabitId) {
       const snap = store.cloneSnapshot();
       const st = btn.dataset.status;
       const habit = store.getHabitById(uiState.sheetHabitId);
       store.setLog(uiState.sheetHabitId, uiState.sheetDateKey, st);
-      renderHabitSheet();
+      renderActiveSheet();
       const labelMap = { done: 'selesai', skipped: 'dilewati', none: 'belum selesai' };
       showUndoToast(`${habit?.name || 'Habit'} ditandai ${labelMap[st] || st}`, snap, true);
       supabaseSync.scheduleSync();
@@ -1184,7 +2114,7 @@ function setupEvents() {
       const snap = store.cloneSnapshot();
       const delta = Number(btn.dataset.delta) || 0;
       const res = store.incrementHabitCount(uiState.sheetHabitId, uiState.sheetDateKey, delta);
-      renderHabitSheet();
+      renderActiveSheet();
       if (res?.habit) {
         showUndoToast(`${res.habit.name}: ${res.value}/${res.habit.targetCount} ${res.habit.unit}`, snap, true);
       }
@@ -1198,7 +2128,7 @@ function setupEvents() {
       const dir = btn.dataset.dir;
       const res = store.moveHabitOrder(uiState.sheetHabitId, dir);
       if (res.moved) {
-        renderHabitSheet();
+        renderActiveSheet();
         showUndoToast(`"${res.habit.name}" dipindah ke urutan #${res.newIndex + 1}`, snap, true);
         supabaseSync.scheduleSync();
       }
@@ -1208,21 +2138,21 @@ function setupEvents() {
     if (action === 'pick-time') {
       captureFormFieldsIntoState();
       uiState.sheetForm.reminderTime = btn.dataset.time || '';
-      renderHabitSheet();
+      renderActiveSheet();
       return;
     }
 
     if (action === 'pick-color') {
       captureFormFieldsIntoState();
       uiState.sheetForm.color = btn.dataset.color;
-      renderHabitSheet();
+      renderActiveSheet();
       return;
     }
 
     if (action === 'pick-icon') {
       captureFormFieldsIntoState();
       uiState.sheetForm.icon = btn.dataset.icon;
-      renderHabitSheet();
+      renderActiveSheet();
       return;
     }
 
@@ -1237,7 +2167,7 @@ function setupEvents() {
       } else {
         uiState.sheetForm.frequencyDays = [...list, d].sort();
       }
-      renderHabitSheet();
+      renderActiveSheet();
       return;
     }
 
@@ -1252,23 +2182,51 @@ function setupEvents() {
   });
 
   document.getElementById('habit-sheet-body')?.addEventListener('submit', (e) => {
-    if (e.target.id !== 'habit-sheet-form') return;
-    e.preventDefault();
-    captureFormFieldsIntoState();
-    const f = uiState.sheetForm;
-    if (!f || !f.name.trim()) return;
+    if (e.target.id === 'habit-sheet-form') {
+      e.preventDefault();
+      captureFormFieldsIntoState();
+      const f = uiState.sheetForm;
+      if (!f || !f.name.trim()) return;
 
-    const snap = store.cloneSnapshot();
-    if (uiState.sheetHabitId) {
-      store.updateHabit(uiState.sheetHabitId, f);
-      closeHabitSheet();
-      showUndoToast(`"${f.name.trim()}" diperbarui`, snap, true);
-    } else {
-      store.createHabit(f);
-      closeHabitSheet();
-      showUndoToast(`"${f.name.trim()}" ditambahkan`, snap, true);
+      const snap = store.cloneSnapshot();
+      if (uiState.sheetHabitId) {
+        store.updateHabit(uiState.sheetHabitId, f);
+        closeHabitSheet();
+        showUndoToast(`"${f.name.trim()}" diperbarui`, snap, true);
+      } else {
+        store.createHabit(f);
+        closeHabitSheet();
+        showUndoToast(`"${f.name.trim()}" ditambahkan`, snap, true);
+      }
+      supabaseSync.scheduleSync();
+      return;
     }
-    supabaseSync.scheduleSync();
+
+    if (e.target.id === 'task-sheet-form') {
+      e.preventDefault();
+      captureTaskFormFieldsIntoState();
+      const f = uiState.sheetTaskForm;
+      if (!f || !f.title.trim()) return;
+
+      // Also capture any typed subtask left in the input before submit
+      const pendingSub = document.getElementById('subtask-new-input')?.value.trim();
+      if (pendingSub) {
+        f.subtasks.push({ id: `sub_${Date.now()}`, title: pendingSub, done: false });
+      }
+
+      const snap = store.cloneSnapshot();
+      const label = f.kind === 'event' ? 'Event' : 'Tugas';
+      if (uiState.sheetTaskId) {
+        store.updateTask(uiState.sheetTaskId, f);
+        closeHabitSheet();
+        showUndoToast(`${label} "${f.title.trim()}" diperbarui`, snap, true);
+      } else {
+        store.createTask(f);
+        closeHabitSheet();
+        showUndoToast(`${label} "${f.title.trim()}" ditambahkan`, snap, true);
+      }
+      supabaseSync.scheduleSync();
+    }
   });
 
   // Main View Delegated Clicks
@@ -1299,10 +2257,28 @@ function setupEvents() {
       uiState.selectedDate = getTodayKey();
       updateHeader();
       renderTodayView();
+    } else if (action === 'filter-today') {
+      uiState.todayFilter = actionEl.dataset.filter || 'all';
+      renderTodayView();
     } else if (action === 'open-create') {
       openHabitSheet(null, uiState.selectedDate);
+    } else if (action === 'open-create-task') {
+      const targetDate = actionEl.dataset.date || uiState.selectedDate;
+      openTaskSheet(null, 'task', targetDate);
     } else if (action === 'quick-edit') {
       openHabitSheet(actionEl.dataset.id, uiState.selectedDate);
+    } else if (action === 'quick-edit-task') {
+      openTaskSheet(actionEl.dataset.id);
+    } else if (action === 'toggle-task') {
+      const snap = store.cloneSnapshot();
+      const res = store.toggleTaskDone(actionEl.dataset.id);
+      if (res.task) {
+        const msg = res.action === 'checked'
+          ? `"${res.task.title}" ditandai selesai`
+          : `"${res.task.title}" dibuka kembali`;
+        showUndoToast(msg, snap, true);
+        supabaseSync.scheduleSync();
+      }
     } else if (action === 'toggle-check') {
       const snap = store.cloneSnapshot();
       const res = store.toggleHabitCheck(actionEl.dataset.id, uiState.selectedDate);
@@ -1322,9 +2298,32 @@ function setupEvents() {
       }
     }
 
-    // Tab 2 actions
-    else if (action === 'filter-cat') {
+    // Tab 2 actions (Habit & Tugas/Event)
+    else if (action === 'switch-activity-subtab') {
+      uiState.activitySubTab = actionEl.dataset.subtab === 'tasks' ? 'tasks' : 'habits';
+      updateHeader();
+      renderHabitsView();
+    } else if (action === 'open-habit-detail') {
+      openHabitDetailSheet(actionEl.dataset.id, 'calendar');
+    } else if (action === 'filter-cat') {
       uiState.habitFilter = actionEl.dataset.cat;
+      renderHabitsView();
+    } else if (action === 'filter-task') {
+      uiState.taskCalSelectedDate = null;
+      uiState.taskFilter = actionEl.dataset.filter || 'all';
+      renderHabitsView();
+    } else if (action === 'task-cal-prev' || action === 'task-cal-next') {
+      const delta = action === 'task-cal-prev' ? -1 : 1;
+      const next = new Date(uiState.taskCalYear, uiState.taskCalMonth + delta, 1, 12);
+      uiState.taskCalYear = next.getFullYear();
+      uiState.taskCalMonth = next.getMonth();
+      renderHabitsView();
+    } else if (action === 'task-cal-select') {
+      const d = actionEl.dataset.date;
+      uiState.taskCalSelectedDate = uiState.taskCalSelectedDate === d ? null : d;
+      renderHabitsView();
+    } else if (action === 'task-cal-clear') {
+      uiState.taskCalSelectedDate = null;
       renderHabitsView();
     } else if (action === 'toggle-squircle') {
       const snap = store.cloneSnapshot();
@@ -1340,7 +2339,10 @@ function setupEvents() {
     }
 
     // Tab 3 actions
-    else if (action === 'analytics-prev') {
+    else if (action === 'go-tasks-tab') {
+      uiState.activitySubTab = 'tasks';
+      switchTab('habits');
+    } else if (action === 'analytics-prev') {
       uiState.analyticsWeekOffset -= 1;
       uiState.activeChartIndex = null;
       renderAnalyticsView();

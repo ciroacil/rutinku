@@ -119,3 +119,36 @@ export function formatRelativeSyncTime(isoString) {
   const d = new Date(isoString);
   return `${d.getDate()} ${MONTH_SHORT_ID[d.getMonth()]} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
+
+export function formatMonthYearID(year, monthIndex) {
+  return {
+    monthName: MONTH_FULL_ID[monthIndex] || '',
+    year: String(year),
+    full: `${MONTH_FULL_ID[monthIndex] || ''} ${year}`,
+  };
+}
+
+/**
+ * Generates a Sun..Sat monthly calendar grid (35 or 42 cells) like HabitNow's Calendar view.
+ */
+export function getMonthCalendarGrid(year, monthIndex) {
+  const firstOfMonth = new Date(year, monthIndex, 1, 12, 0, 0, 0);
+  const startOffset = firstOfMonth.getDay(); // 0=Sun..6=Sat
+  const daysInMonth = new Date(year, monthIndex + 1, 0, 12, 0, 0, 0).getDate();
+  const totalCells = startOffset + daysInMonth <= 35 ? 35 : 42;
+  const todayKey = getTodayKey();
+
+  const cells = [];
+  for (let i = 0; i < totalCells; i++) {
+    const d = new Date(year, monthIndex, 1 - startOffset + i, 12, 0, 0, 0);
+    const dateKey = toDateKey(d);
+    cells.push({
+      dateKey,
+      dayNum: d.getDate(),
+      inCurrentMonth: d.getMonth() === monthIndex && d.getFullYear() === year,
+      isToday: dateKey === todayKey,
+      isFuture: dateKey > todayKey,
+    });
+  }
+  return cells;
+}

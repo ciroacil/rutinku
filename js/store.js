@@ -154,10 +154,80 @@ function makeSeedState() {
     });
   });
 
+  const tasks = [
+    {
+      id: createUuid(),
+      kind: 'task',
+      title: 'Selesaikan Laporan Mingguan',
+      category: 'Produktivitas',
+      icon: 'check-square',
+      color: '#1D6FE2',
+      dueDate: today,
+      startTime: '15:00',
+      endTime: '',
+      location: '',
+      priority: 'penting',
+      status: 'pending',
+      subtasks: [
+        { id: createUuid(), title: 'Kumpulkan data progres', done: true },
+        { id: createUuid(), title: 'Rapikan ringkasan angka', done: false },
+      ],
+      note: 'Kirim sebelum jam 17:00',
+      sortOrder: 0,
+      completedAt: null,
+      createdAt: created,
+      updatedAt: created,
+      deletedAt: null,
+    },
+    {
+      id: createUuid(),
+      kind: 'event',
+      title: 'Rapat Evaluasi Tim',
+      category: 'Produktivitas',
+      icon: 'calendar',
+      color: '#F97316',
+      dueDate: today,
+      startTime: '10:00',
+      endTime: '11:00',
+      location: 'Google Meet',
+      priority: 'normal',
+      status: 'pending',
+      subtasks: [],
+      note: 'Siapkan catatan target pekan depan',
+      sortOrder: 1,
+      completedAt: null,
+      createdAt: created,
+      updatedAt: created,
+      deletedAt: null,
+    },
+    {
+      id: createUuid(),
+      kind: 'task',
+      title: 'Bayar Tagihan Listrik & Internet',
+      category: 'Keuangan',
+      icon: 'wallet',
+      color: '#F43F5E',
+      dueDate: addDays(today, 1),
+      startTime: '09:00',
+      endTime: '',
+      location: '',
+      priority: 'mendesak',
+      status: 'pending',
+      subtasks: [],
+      note: '',
+      sortOrder: 2,
+      completedAt: null,
+      createdAt: created,
+      updatedAt: created,
+      deletedAt: null,
+    },
+  ];
+
   return {
     version: 1,
     habits,
     logs,
+    tasks,
     settings: {
       theme: 'zamrud',
       darkMode: 'system', // 'light' | 'dark' | 'system'
@@ -187,6 +257,7 @@ class HabitStore {
         version: 1,
         habits: Array.isArray(parsed.habits) ? parsed.habits : [],
         logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         settings: {
           theme: parsed.settings?.theme || 'zamrud',
           darkMode: parsed.settings?.darkMode || 'system',
@@ -218,6 +289,7 @@ class HabitStore {
     return JSON.parse(JSON.stringify({
       habits: this.state.habits,
       logs: this.state.logs,
+      tasks: this.state.tasks,
       outbox: this.state.outbox,
     }));
   }
@@ -226,6 +298,7 @@ class HabitStore {
     if (!snapshot) return;
     this.state.habits = snapshot.habits;
     this.state.logs = snapshot.logs;
+    if (Array.isArray(snapshot.tasks)) this.state.tasks = snapshot.tasks;
     this.state.outbox = snapshot.outbox;
     this.save();
   }
@@ -432,6 +505,167 @@ class HabitStore {
     return { status, value: nextVal, habit };
   }
 
+  setLogNote(habitId, dateKey, noteText) {
+    const habit = this.getHabitById(habitId);
+    if (!habit) return null;
+    const logKey = `${habitId}__${dateKey}`;
+    const existing = this.state.logs[logKey];
+    const cleanNote = String(noteText || '').trim();
+    const ts = nowIso();
+
+    if (existing && !existing.deletedAt) {
+      const updated = { ...existing, note: cleanNote, updatedAt: ts };
+      this.state.logs[logKey] = updated;
+      this.enqueue('habit_log', updated.id, updated);
+      this.save();
+      return updated;
+    }
+
+    if (!cleanNote) return null;
+    const entry = {
+      id: existing?.id || createUuid(),
+      habitId,
+      logDate: dateKey,
+      status: 'none',
+      value: 0,
+      note: cleanNote,
+      updatedAt: ts,
+      deletedAt: null,
+    };
+    this.state.logs[logKey] = entry;
+    this.enqueue('habit_log', entry.id, entry);
+    this.save();
+    return entry;
+  }
+
+  // ==========================================================================
+  // Tasks & Events CRUD
+  // ==========================================================================
+  getActiveTasks() {
+    return (this.state.tasks || [])
+      .filter((t) => !t.deletedAt)
+      .sort((a, b) => {
+        if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+        const ta = a.startTime || '99:99';
+        const tb = b.startTime || '99:99';
+        if (ta !== tb) return ta.localeCompare(tb);
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      });
+  }
+
+  getTaskById(id) {
+    return (this.state.tasks || []).find((t) => t.id === id && !t.deletedAt) || null;
+  }
+
+  getTasksForDate(dateKey) {
+    return this.getActiveTasks().filter((t) => t.dueDate === dateKey);
+  }
+
+  getOverdueTasks(todayKey = getTodayKey()) {
+    return this.getActiveTasks().filter((t) => t.status !== 'done' && t.dueDate < todayKey);
+  }
+
+  createTask(data) {
+    const ts = nowIso();
+    const kind = data.kind === 'event' ? 'event' : 'task';
+    const subtasks = Array.isArray(data.subtasks)
+      ? data.subtasks
+          .filter((s) => s && String(s.title || '').trim())
+          .map((s) => ({ id: s.id || createUuid(), title: String(s.title).trim(), done: Boolean(s.done) }))
+      : [];
+    const task = {
+      id: createUuid(),
+      kind,
+      title: (data.title || '').trim() || (kind === 'event' ? 'Event Baru' : 'Tugas Baru'),
+      category: data.category || 'Produktivitas',
+      icon: data.icon || (kind === 'event' ? 'calendar' : 'check-square'),
+      color: data.color || (kind === 'event' ? '#F97316' : '#1D6FE2'),
+      dueDate: data.dueDate || getTodayKey(),
+      startTime: data.startTime || '',
+      endTime: kind === 'event' ? (data.endTime || '') : '',
+      location: kind === 'event' ? String(data.location || '').trim() : '',
+      priority: ['normal', 'penting', 'mendesak'].includes(data.priority) ? data.priority : 'normal',
+      status: 'pending',
+      subtasks,
+      note: String(data.note || '').trim(),
+      sortOrder: (this.state.tasks || []).length,
+      completedAt: null,
+      createdAt: ts,
+      updatedAt: ts,
+      deletedAt: null,
+    };
+    if (!Array.isArray(this.state.tasks)) this.state.tasks = [];
+    this.state.tasks.push(task);
+    this.enqueue('task', task.id, task);
+    this.save();
+    return task;
+  }
+
+  updateTask(id, patch) {
+    const idx = (this.state.tasks || []).findIndex((t) => t.id === id);
+    if (idx === -1) return null;
+    const prev = this.state.tasks[idx];
+    const kind = patch.kind !== undefined ? (patch.kind === 'event' ? 'event' : 'task') : prev.kind;
+    const subtasks = patch.subtasks !== undefined
+      ? (Array.isArray(patch.subtasks)
+          ? patch.subtasks
+              .filter((s) => s && String(s.title || '').trim())
+              .map((s) => ({ id: s.id || createUuid(), title: String(s.title).trim(), done: Boolean(s.done) }))
+          : [])
+      : prev.subtasks;
+    const updated = {
+      ...prev,
+      ...patch,
+      kind,
+      title: patch.title !== undefined ? ((patch.title || '').trim() || prev.title) : prev.title,
+      endTime: kind === 'event' ? (patch.endTime !== undefined ? patch.endTime : prev.endTime) : '',
+      location: kind === 'event' ? String(patch.location !== undefined ? patch.location : prev.location).trim() : '',
+      note: patch.note !== undefined ? String(patch.note || '').trim() : prev.note,
+      subtasks,
+      updatedAt: nowIso(),
+    };
+    this.state.tasks[idx] = updated;
+    this.enqueue('task', updated.id, updated);
+    this.save();
+    return updated;
+  }
+
+  deleteTask(id) {
+    const idx = (this.state.tasks || []).findIndex((t) => t.id === id);
+    if (idx === -1) return null;
+    const ts = nowIso();
+    const deleted = {
+      ...this.state.tasks[idx],
+      deletedAt: ts,
+      updatedAt: ts,
+    };
+    this.state.tasks[idx] = deleted;
+    this.enqueue('task', deleted.id, deleted);
+    this.save();
+    return deleted;
+  }
+
+  toggleTaskDone(id) {
+    const task = this.getTaskById(id);
+    if (!task) return { action: 'noop' };
+    const nextDone = task.status !== 'done';
+    const ts = nowIso();
+    const updated = this.updateTask(id, {
+      status: nextDone ? 'done' : 'pending',
+      completedAt: nextDone ? ts : null,
+    });
+    return { action: nextDone ? 'checked' : 'unchecked', task: updated };
+  }
+
+  toggleSubtask(taskId, subtaskId) {
+    const task = this.getTaskById(taskId);
+    if (!task || !Array.isArray(task.subtasks)) return null;
+    const nextSubs = task.subtasks.map((s) =>
+      s.id === subtaskId ? { ...s, done: !s.done } : s
+    );
+    return this.updateTask(taskId, { subtasks: nextSubs });
+  }
+
   updateSettings(patch) {
     this.state.settings = {
       ...this.state.settings,
@@ -443,7 +677,7 @@ class HabitStore {
   }
 
   // Last-Write-Wins (LWW) merge for remote Supabase records
-  mergeRemoteData({ habits = [], logs = [], settings = null }) {
+  mergeRemoteData({ habits = [], logs = [], tasks = [], settings = null }) {
     let changed = false;
 
     for (const remote of habits) {
@@ -496,6 +730,42 @@ class HabitStore {
       }
     }
 
+    if (!Array.isArray(this.state.tasks)) this.state.tasks = [];
+    for (const remote of tasks) {
+      const localIdx = this.state.tasks.findIndex((t) => t.id === remote.id);
+      const normalized = {
+        id: remote.id,
+        kind: remote.kind === 'event' ? 'event' : 'task',
+        title: remote.title,
+        category: remote.category || 'Produktivitas',
+        icon: remote.icon || (remote.kind === 'event' ? 'calendar' : 'check-square'),
+        color: remote.color || '#1D6FE2',
+        dueDate: remote.due_date,
+        startTime: remote.start_time || '',
+        endTime: remote.end_time || '',
+        location: remote.location || '',
+        priority: remote.priority || 'normal',
+        status: remote.status === 'done' ? 'done' : 'pending',
+        subtasks: Array.isArray(remote.subtasks) ? remote.subtasks : [],
+        note: remote.note || '',
+        sortOrder: Number(remote.sort_order) || 0,
+        completedAt: remote.completed_at || null,
+        createdAt: remote.created_at || nowIso(),
+        updatedAt: remote.updated_at || nowIso(),
+        deletedAt: remote.deleted_at || null,
+      };
+      if (localIdx === -1) {
+        this.state.tasks.push(normalized);
+        changed = true;
+      } else {
+        const local = this.state.tasks[localIdx];
+        if (new Date(normalized.updatedAt).getTime() > new Date(local.updatedAt || 0).getTime()) {
+          this.state.tasks[localIdx] = normalized;
+          changed = true;
+        }
+      }
+    }
+
     if (settings && settings.updated_at) {
       if (new Date(settings.updated_at).getTime() > new Date(this.state.settings.updatedAt || 0).getTime()) {
         this.state.settings = {
@@ -531,6 +801,7 @@ class HabitStore {
       version: 1,
       habits: this.state.habits.filter((h) => !h.deletedAt),
       logs: Object.values(this.state.logs).filter((l) => !l.deletedAt),
+      tasks: (this.state.tasks || []).filter((t) => !t.deletedAt),
       settings: this.state.settings,
     }, null, 2);
   }
@@ -549,6 +820,7 @@ class HabitStore {
     }
     this.state.habits = data.habits;
     this.state.logs = logsMap;
+    this.state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
     if (data.settings) {
       this.state.settings = {
         theme: data.settings.theme || this.state.settings.theme,
@@ -560,6 +832,7 @@ class HabitStore {
     this.state.outbox = [];
     this.state.habits.forEach((h) => this.enqueue('habit', h.id, h));
     Object.values(this.state.logs).forEach((l) => this.enqueue('habit_log', l.id, l));
+    this.state.tasks.forEach((t) => this.enqueue('task', t.id, t));
     this.save();
   }
 
@@ -577,6 +850,7 @@ class HabitStore {
       version: 1,
       habits: [],
       logs: {},
+      tasks: [],
       settings: currentSettings,
       outbox: [],
       lastSyncedAt: null,

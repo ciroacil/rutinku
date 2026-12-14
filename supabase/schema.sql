@@ -155,6 +155,64 @@ create policy "user_settings_update_own"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
+-- 6b. Tabel tasks (Tugas & Event sekali jalan / terjadwal, offline-first)
+create table if not exists public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null default 'task' check (kind in ('task', 'event')),
+  title text not null check (char_length(trim(title)) > 0),
+  category text not null default 'Produktivitas',
+  icon text not null default 'check-square',
+  color text not null default '#1D6FE2',
+  due_date date not null,
+  start_time text,
+  end_time text,
+  location text not null default '',
+  priority text not null default 'normal' check (priority in ('normal', 'penting', 'mendesak')),
+  status text not null default 'pending' check (status in ('pending', 'done')),
+  subtasks jsonb not null default '[]'::jsonb,
+  note text not null default '',
+  sort_order integer not null default 0,
+  completed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create index if not exists idx_rutinku_tasks_user_due
+  on public.tasks (user_id, due_date asc, sort_order asc);
+
+create index if not exists idx_rutinku_tasks_updated_at
+  on public.tasks (user_id, updated_at desc);
+
+drop trigger if exists trg_rutinku_tasks_updated_at on public.tasks;
+create trigger trg_rutinku_tasks_updated_at
+before insert or update on public.tasks
+for each row execute function public.rutinku_set_updated_at();
+
+alter table public.tasks enable row level security;
+
+drop policy if exists "tasks_select_own" on public.tasks;
+create policy "tasks_select_own"
+  on public.tasks for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "tasks_insert_own" on public.tasks;
+create policy "tasks_insert_own"
+  on public.tasks for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "tasks_update_own" on public.tasks;
+create policy "tasks_update_own"
+  on public.tasks for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "tasks_delete_own" on public.tasks;
+create policy "tasks_delete_own"
+  on public.tasks for delete
+  using (auth.uid() = user_id);
+
 -- ============================================================================
 -- 7. Izin Akses (GRANT) untuk role authenticated (wajib bersama RLS)
 -- ============================================================================
@@ -162,6 +220,7 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete on table public.habits to authenticated;
 grant select, insert, update, delete on table public.habit_logs to authenticated;
 grant select, insert, update, delete on table public.user_settings to authenticated;
+grant select, insert, update, delete on table public.tasks to authenticated;
 
 -- Muat ulang cache skema PostgREST
 notify pgrst, 'reload schema';

@@ -302,6 +302,9 @@ class SupabaseOfflineSync {
     for (const l of Object.values(store.state.logs)) {
       store.enqueue('habit_log', l.id, l);
     }
+    for (const t of (store.state.tasks || [])) {
+      store.enqueue('task', t.id, t);
+    }
     store.enqueue('user_settings', 'settings', store.state.settings);
     store.save();
   }
@@ -449,26 +452,85 @@ class SupabaseOfflineSync {
         settingsItems.forEach((i) => syncedKeys.push(`${i.entity}:${i.id}`));
       }
 
+      // 4. Push Tasks & Events (graceful fallback if public.tasks table hasn't been migrated yet)
+      let tasksTableReady = true;
+      const taskItems = outboxSnapshot.filter((i) => i.entity === 'task');
+      if (taskItems.length > 0) {
+        const rows = taskItems.map((i) => ({
+          id: i.payload.id,
+          user_id: userId,
+          kind: i.payload.kind === 'event' ? 'event' : 'task',
+          title: i.payload.title,
+          category: i.payload.category || 'Produktivitas',
+          icon: i.payload.icon || 'check-square',
+          color: i.payload.color || '#1D6FE2',
+          due_date: i.payload.dueDate,
+          start_time: i.payload.startTime || null,
+          end_time: i.payload.endTime || null,
+          location: i.payload.location || '',
+          priority: i.payload.priority || 'normal',
+          status: i.payload.status === 'done' ? 'done' : 'pending',
+          subtasks: Array.isArray(i.payload.subtasks) ? i.payload.subtasks : [],
+          note: i.payload.note || '',
+          sort_order: i.payload.sortOrder || 0,
+          completed_at: i.payload.completedAt || null,
+          created_at: i.payload.createdAt,
+          updated_at: i.payload.updatedAt,
+          deleted_at: i.payload.deletedAt || null,
+        }));
+        try {
+          await this.restRequest('tasks?on_conflict=id', {
+            method: 'POST',
+            body: rows,
+            prefer: 'resolution=merge-duplicates,return=minimal',
+          });
+          taskItems.forEach((i) => syncedKeys.push(`${i.entity}:${i.id}`));
+        } catch (taskErr) {
+          const msg = String(taskErr?.message || '').toLowerCase();
+          if (msg.includes('tasks') || msg.includes('404') || msg.includes('schema cache')) {
+            tasksTableReady = false;
+          } else {
+            throw taskErr;
+          }
+        }
+      }
+
       if (syncedKeys.length > 0) {
         store.clearOutboxItems(syncedKeys);
       }
 
-      // 4. Pull remote state & merge with Last-Write-Wins
+      // 5. Pull remote state & merge with Last-Write-Wins
       const [remoteHabits, remoteLogs, remoteSettings] = await Promise.all([
         this.restRequest(`habits?user_id=eq.${encodeURIComponent(userId)}&select=*`),
         this.restRequest(`habit_logs?user_id=eq.${encodeURIComponent(userId)}&select=*`),
         this.restRequest(`user_settings?user_id=eq.${encodeURIComponent(userId)}&select=*`),
       ]);
 
+      let remoteTasks = [];
+      if (tasksTableReady) {
+        try {
+          const pulled = await this.restRequest(`tasks?user_id=eq.${encodeURIComponent(userId)}&select=*`);
+          if (Array.isArray(pulled)) remoteTasks = pulled;
+        } catch {
+          tasksTableReady = false;
+        }
+      }
+
       store.mergeRemoteData({
         habits: Array.isArray(remoteHabits) ? remoteHabits : [],
         logs: Array.isArray(remoteLogs) ? remoteLogs : [],
+        tasks: remoteTasks,
         settings: Array.isArray(remoteSettings) && remoteSettings.length > 0 ? remoteSettings[0] : null,
       });
 
       this.isSyncing = false;
       this.notifyStatus();
-      return { ok: true, message: 'Sinkronisasi Supabase berhasil.' };
+      return {
+        ok: true,
+        message: tasksTableReady
+          ? 'Sinkronisasi Supabase berhasil.'
+          : 'Habit tersinkron! Jalankan SQL tabel "tasks" di supabase/schema.sql agar Tugas & Event ikut tersinkron.',
+      };
     } catch (err) {
       this.isSyncing = false;
       this.lastError = err.message || 'Gagal menyinkronkan.';
