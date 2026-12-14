@@ -700,6 +700,15 @@ svg {
   transition: color 0.2s;
 }
 
+.task-card .habit-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.32;
+}
+
 .today-card.is-done .habit-name {
   color: var(--text-secondary);
   text-decoration: line-through;
