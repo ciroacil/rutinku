@@ -1,0 +1,406 @@
+// Offline-First Supabase Auth & PostgREST Sync Engine (Zero CDN dependency)
+import { APP_CONFIG } from './config.js';
+import { store } from './store.js';
+
+const SESSION_KEY = 'rutinku_supabase_session_v1';
+
+class SupabaseOfflineSync {
+  constructor() {
+    this.statusListeners = new Set();
+    this.syncTimer = null;
+    this.isSyncing = false;
+    this.lastError = null;
+    this.config = this.loadConfig();
+    this.session = this.loadSession();
+  }
+
+  init() {
+    window.addEventListener('online', () => {
+      this.notifyStatus();
+      if (this.isReady()) {
+        this.syncNow();
+      }
+    });
+    window.addEventListener('offline', () => {
+      this.notifyStatus();
+    });
+
+    if (navigator.onLine && this.isReady()) {
+      this.syncNow();
+    } else {
+      this.notifyStatus();
+    }
+  }
+
+  onStatusChange(fn) {
+    this.statusListeners.add(fn);
+    return () => this.statusListeners.delete(fn);
+  }
+
+  notifyStatus() {
+    const st = this.getStatus();
+    this.statusListeners.forEach((fn) => fn(st));
+  }
+
+  loadConfig() {
+    try {
+      const raw = localStorage.getItem(APP_CONFIG.supabaseConfigKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          url: (parsed.url || '').replace(/\/+$/, ''),
+          anonKey: parsed.anonKey || '',
+        };
+      }
+    } catch {}
+    return {
+      url: (APP_CONFIG.defaultSupabaseUrl || '').replace(/\/+$/, ''),
+      anonKey: APP_CONFIG.defaultSupabaseAnonKey || '',
+    };
+  }
+
+  saveConfig(url, anonKey) {
+    this.config = {
+      url: (url || '').trim().replace(/\/+$/, ''),
+      anonKey: (anonKey || '').trim(),
+    };
+    try {
+      localStorage.setItem(APP_CONFIG.supabaseConfigKey, JSON.stringify(this.config));
+    } catch {}
+    this.lastError = null;
+    this.notifyStatus();
+  }
+
+  getConfig() {
+    return { ...this.config };
+  }
+
+  loadSession() {
+    try {
+      const raw = localStorage.getItem(SESSION_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveSession(session) {
+    this.session = session;
+    try {
+      if (session) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(SESSION_KEY);
+      }
+    } catch {}
+    this.notifyStatus();
+  }
+
+  getSession() {
+    return this.session;
+  }
+
+  isConfigured() {
+    return Boolean(this.config.url && this.config.anonKey);
+  }
+
+  isReady() {
+    return this.isConfigured() && Boolean(this.session?.accessToken && this.session?.userId);
+  }
+
+  getStatus() {
+    const pending = store.state.outbox.length;
+
+    if (!this.isConfigured()) {
+      return {
+        code: 'local',
+        shortLabel: 'Lokal',
+        detail: 'Data tersimpan offline di perangkat ini (Supabase belum diatur).',
+      };
+    }
+    if (!this.session) {
+      return {
+        code: 'local',
+        shortLabel: 'Belum Masuk',
+        detail: 'Konfigurasi Supabase tersimpan. Masuk untuk mulai sinkronisasi cloud.',
+      };
+    }
+    if (!navigator.onLine) {
+      return {
+        code: 'offline',
+        shortLabel: pending > 0 ? `Offline (${pending})` : 'Offline',
+        detail: pending > 0
+          ? `${pending} perubahan antre dan akan otomatis tersinkron saat online.`
+          : 'Sedang offline. Perubahan tetap aman tersimpan di perangkat.',
+      };
+    }
+    if (this.isSyncing) {
+      return {
+        code: 'syncing',
+        shortLabel: 'Sinkron...',
+        detail: 'Menyinkronkan data habit dengan Supabase...',
+      };
+    }
+    if (this.lastError) {
+      return {
+        code: 'error',
+        shortLabel: 'Perlu Cek',
+        detail: this.lastError,
+      };
+    }
+    if (pending > 0) {
+      return {
+        code: 'pending',
+        shortLabel: `Antre (${pending})`,
+        detail: `${pending} perubahan menunggu sinkronisasi.`,
+      };
+    }
+    return {
+      code: 'synced',
+      shortLabel: 'Tersinkron',
+      detail: 'Semua habit & progres sudah tersinkron dengan Supabase.',
+    };
+  }
+
+  async authRequest(path, body) {
+    if (!this.isConfigured()) {
+      throw new Error('Isi Supabase Project URL dan Anon Key terlebih dahulu.');
+    }
+    const res = await fetch(`${this.config.url}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: this.config.anonKey,
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error_description || data.msg || data.message || `HTTP ${res.status}`);
+    }
+    return data;
+  }
+
+  async signIn(email, password) {
+    const data = await this.authRequest('/auth/v1/token?grant_type=password', { email, password });
+    const session = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token,
+      expiresAt: Date.now() + ((data.expires_in || 3600) * 1000) - 30000,
+      userId: data.user?.id,
+      email: data.user?.email || email,
+    };
+    this.lastError = null;
+    this.saveSession(session);
+    // Queue all local records so first login pushes local history safely
+    this.enqueueAllLocalRecords();
+    return session;
+  }
+
+  async signUp(email, password) {
+    const data = await this.authRequest('/auth/v1/signup', { email, password });
+    if (data.access_token && data.user?.id) {
+      const session = {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        expiresAt: Date.now() + ((data.expires_in || 3600) * 1000) - 30000,
+        userId: data.user.id,
+        email: data.user.email || email,
+      };
+      this.lastError = null;
+      this.saveSession(session);
+      this.enqueueAllLocalRecords();
+      return session;
+    }
+    throw new Error('Pendaftaran berhasil! Cek email untuk konfirmasi lalu masuk kembali.');
+  }
+
+  signOut() {
+    this.lastError = null;
+    this.saveSession(null);
+  }
+
+  enqueueAllLocalRecords() {
+    for (const h of store.state.habits) {
+      store.enqueue('habit', h.id, h);
+    }
+    for (const l of Object.values(store.state.logs)) {
+      store.enqueue('habit_log', l.id, l);
+    }
+    store.enqueue('user_settings', 'settings', store.state.settings);
+    store.save();
+  }
+
+  async ensureValidToken() {
+    if (!this.session) throw new Error('Sesi belum aktif.');
+    if (this.session.expiresAt && Date.now() < this.session.expiresAt) {
+      return this.session.accessToken;
+    }
+    if (!this.session.refreshToken) {
+      return this.session.accessToken;
+    }
+    const data = await this.authRequest('/auth/v1/token?grant_type=refresh_token', {
+      refresh_token: this.session.refreshToken,
+    });
+    const refreshed = {
+      ...this.session,
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || this.session.refreshToken,
+      expiresAt: Date.now() + ((data.expires_in || 3600) * 1000) - 30000,
+      userId: data.user?.id || this.session.userId,
+    };
+    this.saveSession(refreshed);
+    return refreshed.accessToken;
+  }
+
+  async restRequest(path, { method = 'GET', body = null, prefer = null } = {}) {
+    const token = await this.ensureValidToken();
+    const headers = {
+      apikey: this.config.anonKey,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    };
+    if (prefer) headers.Prefer = prefer;
+
+    const res = await fetch(`${this.config.url}/rest/v1/${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      throw new Error(errBody.message || errBody.hint || `Supabase HTTP ${res.status}`);
+    }
+    if (res.status === 204) return null;
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  scheduleSync() {
+    this.notifyStatus();
+    if (!this.isReady() || !navigator.onLine) return;
+    if (this.syncTimer) clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncNow();
+    }, 1500);
+  }
+
+  async syncNow() {
+    if (!this.isReady()) {
+      return { ok: false, message: 'Hubungkan Supabase & masuk akun terlebih dahulu.' };
+    }
+    if (!navigator.onLine) {
+      this.notifyStatus();
+      return { ok: false, message: 'Perangkat sedang offline. Perubahan disimpan dalam antrean lokal.' };
+    }
+    if (this.isSyncing) {
+      return { ok: false, message: 'Sinkronisasi sedang berlangsung...' };
+    }
+
+    this.isSyncing = true;
+    this.lastError = null;
+    this.notifyStatus();
+
+    try {
+      const userId = this.session.userId;
+      const outboxSnapshot = [...store.state.outbox];
+      const syncedKeys = [];
+
+      // 1. Push Habits first (to satisfy FK constraint for habit_logs)
+      const habitItems = outboxSnapshot.filter((i) => i.entity === 'habit');
+      if (habitItems.length > 0) {
+        const rows = habitItems.map((i) => ({
+          id: i.payload.id,
+          user_id: userId,
+          name: i.payload.name,
+          category: i.payload.category || 'Kesehatan',
+          icon: i.payload.icon || 'sparkles',
+          color: i.payload.color || '#10B981',
+          frequency_days: i.payload.frequencyDays || [0, 1, 2, 3, 4, 5, 6],
+          target_count: i.payload.targetCount || 1,
+          unit: i.payload.unit || 'kali',
+          reminder_time: i.payload.reminderTime || null,
+          sort_order: i.payload.sortOrder || 0,
+          archived: Boolean(i.payload.archived),
+          created_at: i.payload.createdAt,
+          updated_at: i.payload.updatedAt,
+          deleted_at: i.payload.deletedAt || null,
+        }));
+        await this.restRequest('habits?on_conflict=id', {
+          method: 'POST',
+          body: rows,
+          prefer: 'resolution=merge-duplicates,return=minimal',
+        });
+        habitItems.forEach((i) => syncedKeys.push(`${i.entity}:${i.id}`));
+      }
+
+      // 2. Push Habit Logs
+      const logItems = outboxSnapshot.filter((i) => i.entity === 'habit_log');
+      if (logItems.length > 0) {
+        const rows = logItems.map((i) => ({
+          id: i.payload.id,
+          habit_id: i.payload.habitId,
+          user_id: userId,
+          log_date: i.payload.logDate,
+          status: i.payload.status,
+          value: i.payload.value || 0,
+          note: i.payload.note || '',
+          updated_at: i.payload.updatedAt,
+          deleted_at: i.payload.deletedAt || null,
+        }));
+        await this.restRequest('habit_logs?on_conflict=habit_id,log_date', {
+          method: 'POST',
+          body: rows,
+          prefer: 'resolution=merge-duplicates,return=minimal',
+        });
+        logItems.forEach((i) => syncedKeys.push(`${i.entity}:${i.id}`));
+      }
+
+      // 3. Push User Settings
+      const settingsItems = outboxSnapshot.filter((i) => i.entity === 'user_settings');
+      if (settingsItems.length > 0) {
+        const latest = settingsItems[settingsItems.length - 1].payload;
+        await this.restRequest('user_settings?on_conflict=user_id', {
+          method: 'POST',
+          body: [{
+            user_id: userId,
+            theme: latest.theme || 'zamrud',
+            dark_mode: latest.darkMode || 'system',
+            updated_at: latest.updatedAt,
+          }],
+          prefer: 'resolution=merge-duplicates,return=minimal',
+        });
+        settingsItems.forEach((i) => syncedKeys.push(`${i.entity}:${i.id}`));
+      }
+
+      if (syncedKeys.length > 0) {
+        store.clearOutboxItems(syncedKeys);
+      }
+
+      // 4. Pull remote state & merge with Last-Write-Wins
+      const [remoteHabits, remoteLogs, remoteSettings] = await Promise.all([
+        this.restRequest(`habits?user_id=eq.${encodeURIComponent(userId)}&select=*`),
+        this.restRequest(`habit_logs?user_id=eq.${encodeURIComponent(userId)}&select=*`),
+        this.restRequest(`user_settings?user_id=eq.${encodeURIComponent(userId)}&select=*`),
+      ]);
+
+      store.mergeRemoteData({
+        habits: Array.isArray(remoteHabits) ? remoteHabits : [],
+        logs: Array.isArray(remoteLogs) ? remoteLogs : [],
+        settings: Array.isArray(remoteSettings) && remoteSettings.length > 0 ? remoteSettings[0] : null,
+      });
+
+      this.isSyncing = false;
+      this.notifyStatus();
+      return { ok: true, message: 'Sinkronisasi Supabase berhasil.' };
+    } catch (err) {
+      this.isSyncing = false;
+      this.lastError = err.message || 'Gagal menyinkronkan.';
+      this.notifyStatus();
+      return { ok: false, message: `Gagal sinkron: ${this.lastError}` };
+    }
+  }
+}
+
+export const supabaseSync = new SupabaseOfflineSync();

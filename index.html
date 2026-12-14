@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="zamrud" data-mode="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>RutinKu — Pelacak Habit Harian & Analisa Mingguan</title>
+  <meta name="description" content="RutinKu adalah aplikasi PWA mobile-first untuk melacak kebiasaan harian bergaya kartu, streak, analisa mingguan, 4 tema warna, mode gelap, dan sinkronisasi Supabase offline-first." />
+  <meta name="theme-color" content="#0F9D76" id="meta-theme-color" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="RutinKu" />
+
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sticky Top Header -->
+    <header class="app-header">
+      <div class="header-row">
+        <div class="brand-group">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1 class="app-title" id="header-title">RutinKu</h1>
+            <p class="app-subtitle" id="header-subtitle">Hari Ini</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button type="button" class="sync-chip" id="header-sync-chip" data-state="local" title="Status Sinkronisasi">
+            <span class="sync-dot" aria-hidden="true"></span>
+            <span id="header-sync-label">Lokal</span>
+          </button>
+          <button type="button" class="icon-btn" id="header-theme-toggle" aria-label="Ganti Mode Gelap" title="Ganti Mode Gelap">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main View Panels -->
+    <main class="app-main" id="app-main">
+      <!-- Tab 1: Hari Ini -->
+      <section class="view-panel active" id="view-today" aria-label="Tab Hari Ini"></section>
+
+      <!-- Tab 2: Habit -->
+      <section class="view-panel" id="view-habits" aria-label="Tab Habit"></section>
+
+      <!-- Tab 3: Analisa Mingguan -->
+      <section class="view-panel" id="view-analytics" aria-label="Tab Analisa Mingguan"></section>
+
+      <!-- Tab 4: Pengaturan -->
+      <section class="view-panel" id="view-settings" aria-label="Tab Pengaturan"></section>
+    </main>
+
+    <!-- 5-Second Undo Toast (Urungkan) -->
+    <div class="undo-toast" id="undo-toast" role="status" aria-live="polite">
+      <div class="undo-toast-content">
+        <span class="undo-toast-msg" id="undo-toast-msg">Perubahan disimpan</span>
+        <button type="button" class="undo-toast-btn" id="undo-toast-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7v6h6"></path>
+            <path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"></path>
+          </svg>
+          <span>Urungkan</span>
+        </button>
+      </div>
+      <div class="undo-progress-bar">
+        <div class="undo-progress-fill" id="undo-progress-fill"></div>
+      </div>
+    </div>
+
+    <!-- Bottom Navigation Bar Mobile -->
+    <nav class="bottom-nav" aria-label="Navigasi Utama">
+      <button type="button" class="nav-item active" data-tab="today" id="nav-today" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="18" height="18" x="3" y="4" rx="2"></rect>
+          <path d="M16 2v4"></path>
+          <path d="M8 2v4"></path>
+          <path d="M3 10h18"></path>
+          <path d="m9 16 2 2 4-4"></path>
+        </svg>
+        <span>Hari Ini</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="habits" id="nav-habits">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="7" height="7" x="3" y="3" rx="1.5"></rect>
+          <rect width="7" height="7" x="14" y="3" rx="1.5"></rect>
+          <rect width="7" height="7" x="14" y="14" rx="1.5"></rect>
+          <rect width="7" height="7" x="3" y="14" rx="1.5"></rect>
+        </svg>
+        <span>Habit</span>
+      </button>
+      <div class="nav-add-wrap">
+        <button type="button" class="nav-add-btn" id="fab-add-habit" aria-label="Tambah Habit Baru" title="Tambah Habit Baru">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14"></path>
+            <path d="M5 12h14"></path>
+          </svg>
+        </button>
+      </div>
+      <button type="button" class="nav-item" data-tab="analytics" id="nav-analytics">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 3v18h18"></path>
+          <path d="M18 17V9"></path>
+          <path d="M13 17V5"></path>
+          <path d="M8 17v-3"></path>
+        </svg>
+        <span>Analisa</span>
+      </button>
+      <button type="button" class="nav-item" data-tab="settings" id="nav-settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" x2="4" y1="21" y2="14"></line>
+          <line x1="4" x2="4" y1="10" y2="3"></line>
+          <line x1="12" x2="12" y1="21" y2="12"></line>
+          <line x1="12" x2="12" y1="8" y2="3"></line>
+          <line x1="20" x2="20" y1="21" y2="16"></line>
+          <line x1="20" x2="20" y1="12" y2="3"></line>
+          <line x1="2" x2="6" y1="14" y2="14"></line>
+          <line x1="10" x2="14" y1="8" y2="8"></line>
+          <line x1="18" x2="22" y1="16" y2="16"></line>
+        </svg>
+        <span>Setelan</span>
+      </button>
+    </nav>
+
+    <!-- Bottom Sheet Modal (Quick Edit 1-Klik & Create Habit) -->
+    <div class="sheet-backdrop" id="habit-sheet-backdrop" aria-hidden="true">
+      <div class="sheet-dialog" role="dialog" aria-modal="true" aria-labelledby="sheet-title" id="habit-sheet-dialog">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <h2 class="sheet-title" id="sheet-title">Tambah Habit</h2>
+          <button type="button" class="icon-btn" id="sheet-close-btn" aria-label="Tutup">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+        <div id="habit-sheet-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

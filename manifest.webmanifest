@@ -1,0 +1,56 @@
+{
+  "name": "RutinKu — Pelacak Habit Harian & Analisa Mingguan",
+  "short_name": "RutinKu",
+  "description": "Aplikasi pelacak kebiasaan harian mobile-first bergaya kartu dengan analisa mingguan, 4 tema warna, mode gelap, dan sinkronisasi Supabase offline-first.",
+  "lang": "id",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F4F6F8",
+  "theme_color": "#0F9D76",
+  "categories": ["productivity", "lifestyle", "health"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Hari Ini",
+      "short_name": "Hari Ini",
+      "description": "Buka daftar habit hari ini",
+      "url": "./#today",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Daftar Habit",
+      "short_name": "Habit",
+      "description": "Kelola habit & 7 hari terakhir",
+      "url": "./#habits",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Analisa Mingguan",
+      "short_name": "Analisa",
+      "description": "Lihat grafik dan wawasan mingguan",
+      "url": "./#analytics",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
