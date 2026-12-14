@@ -43,6 +43,9 @@ const uiState = {
   sheetDateKey: null,
   sheetForm: null,
   deferredInstallPrompt: null,
+  sbEmailDraft: '',
+  sbFeedback: { text: '', tone: 'info' },
+  sbBusy: false,
 };
 
 let undoTimer = null;
@@ -759,17 +762,21 @@ function renderSettingsView() {
     : `
       <div class="form-group">
         <label class="form-label" for="sb-email">Email Akun Supabase</label>
-        <input type="email" id="sb-email" class="form-input" placeholder="nama@email.com" autocomplete="email" />
+        <input type="email" id="sb-email" class="form-input" value="${escapeHtml(uiState.sbEmailDraft)}" placeholder="nama@email.com" autocomplete="email" />
       </div>
       <div class="form-group">
         <label class="form-label" for="sb-password">Kata Sandi</label>
         <input type="password" id="sb-password" class="form-input" placeholder="Minimal 6 karakter" autocomplete="current-password" />
       </div>
       <div class="btn-row">
-        <button type="button" class="btn btn-primary" data-action="supabase-signin">Masuk</button>
-        <button type="button" class="btn btn-secondary" data-action="supabase-signup">Daftar Baru</button>
+        <button type="button" class="btn btn-primary" data-action="supabase-signin" ${uiState.sbBusy ? 'disabled' : ''}>${uiState.sbBusy ? 'Memproses...' : 'Masuk'}</button>
+        <button type="button" class="btn btn-secondary" data-action="supabase-signup" ${uiState.sbBusy ? 'disabled' : ''}>Daftar Baru</button>
       </div>
     `;
+
+  const fbBoxHtml = uiState.sbFeedback.text
+    ? `<p class="sb-feedback sb-feedback-${uiState.sbFeedback.tone}" id="sb-feedback" role="status">${escapeHtml(uiState.sbFeedback.text)}</p>`
+    : `<p class="inline-note" id="sb-feedback"></p>`;
 
   container.innerHTML = `
     <!-- 4 Tema Warna & Mode Gelap -->
@@ -806,14 +813,14 @@ function renderSettingsView() {
         <input type="url" id="sb-url" class="form-input" value="${escapeHtml(cfg.url)}" placeholder="https://xyzcompany.supabase.co" />
       </div>
       <div class="form-group">
-        <label class="form-label" for="sb-anon-key">Supabase Anon Key</label>
-        <input type="password" id="sb-anon-key" class="form-input" value="${escapeHtml(cfg.anonKey)}" placeholder="eyJhbGciOi..." />
+        <label class="form-label" for="sb-anon-key">Supabase Anon / Publishable Key</label>
+        <input type="password" id="sb-anon-key" class="form-input" value="${escapeHtml(cfg.anonKey)}" placeholder="sb_publishable_... atau eyJhbGciOi..." />
       </div>
       <button type="button" class="btn btn-secondary btn-block" data-action="save-sb-config">Simpan Konfigurasi Supabase</button>
 
       <div class="divider"></div>
       ${authBlockHtml}
-      <p class="inline-note" id="sb-feedback"></p>
+      ${fbBoxHtml}
       <p class="inline-note">
         Jalankan berkas <span class="code-hint">supabase/schema.sql</span> di SQL Editor proyek Supabase milikmu untuk membuat tabel <span class="code-hint">habits</span>, <span class="code-hint">habit_logs</span>, dan kebijakan RLS.
       </p>
@@ -1313,44 +1320,80 @@ function setupEvents() {
     } else if (action === 'save-sb-config') {
       const url = document.getElementById('sb-url')?.value.trim() || '';
       const key = document.getElementById('sb-anon-key')?.value.trim() || '';
-      supabaseSync.saveConfig(url, key);
-      const fb = document.getElementById('sb-feedback');
-      if (fb) fb.textContent = url && key ? 'Konfigurasi Supabase tersimpan secara lokal.' : 'Konfigurasi Supabase dikosongkan (mode lokal).';
+      uiState.sbEmailDraft = document.getElementById('sb-email')?.value.trim() || uiState.sbEmailDraft;
+      supabaseSync.saveConfig(url, key, { silent: true });
+      if (!url && !key) {
+        uiState.sbFeedback = { text: 'Konfigurasi Supabase dikosongkan (mode lokal).', tone: 'info' };
+      } else {
+        try {
+          supabaseSync.validateConfig();
+          uiState.sbFeedback = { text: 'Konfigurasi Supabase tersimpan. Silakan Masuk atau Daftar Baru.', tone: 'success' };
+        } catch (err) {
+          uiState.sbFeedback = { text: err.message, tone: 'error' };
+        }
+      }
       updateSyncChip();
+      renderSettingsView();
     } else if (action === 'supabase-signin' || action === 'supabase-signup') {
+      if (uiState.sbBusy) return;
       const url = document.getElementById('sb-url')?.value.trim() || '';
       const key = document.getElementById('sb-anon-key')?.value.trim() || '';
       const email = document.getElementById('sb-email')?.value.trim() || '';
       const password = document.getElementById('sb-password')?.value || '';
-      const fb = document.getElementById('sb-feedback');
-      if (url && key) supabaseSync.saveConfig(url, key);
+      uiState.sbEmailDraft = email;
+
+      if (url || key) {
+        supabaseSync.saveConfig(url, key, { silent: true });
+      }
       if (!email || !password) {
-        if (fb) fb.textContent = 'Isi email dan kata sandi terlebih dahulu.';
+        uiState.sbFeedback = { text: 'Isi email dan kata sandi terlebih dahulu.', tone: 'error' };
+        renderSettingsView();
         return;
       }
-      if (fb) fb.textContent = action === 'supabase-signin' ? 'Sedang masuk...' : 'Mendaftarkan akun...';
+
+      uiState.sbBusy = true;
+      uiState.sbFeedback = {
+        text: action === 'supabase-signin' ? 'Sedang masuk ke Supabase...' : 'Mendaftarkan akun baru...',
+        tone: 'info',
+      };
+      renderSettingsView();
+
       try {
-        if (action === 'supabase-signin') {
-          await supabaseSync.signIn(email, password);
-        } else {
-          await supabaseSync.signUp(email, password);
+        const res = action === 'supabase-signin'
+          ? await supabaseSync.signIn(email, password)
+          : await supabaseSync.signUp(email, password);
+
+        uiState.sbBusy = false;
+        if (res.status === 'confirm_email') {
+          uiState.sbFeedback = { text: res.message, tone: 'success' };
+          renderSettingsView();
+          return;
         }
+
+        uiState.sbFeedback = { text: 'Berhasil masuk! Menyinkronkan data...', tone: 'success' };
         renderSettingsView();
-        await supabaseSync.syncNow();
+        const syncRes = await supabaseSync.syncNow();
+        uiState.sbFeedback = {
+          text: syncRes.ok ? 'Berhasil masuk & data tersinkron dengan Supabase.' : syncRes.message,
+          tone: syncRes.ok ? 'success' : 'error',
+        };
+        renderSettingsView();
       } catch (err) {
-        if (fb) fb.textContent = `Gagal: ${err.message}`;
+        uiState.sbBusy = false;
+        uiState.sbFeedback = { text: err.message || 'Gagal masuk ke Supabase.', tone: 'error' };
+        renderSettingsView();
       }
     } else if (action === 'supabase-signout') {
       supabaseSync.signOut();
+      uiState.sbFeedback = { text: 'Berhasil keluar dari akun Supabase.', tone: 'info' };
       renderSettingsView();
       updateSyncChip();
     } else if (action === 'sync-now') {
-      const fb = document.getElementById('sb-feedback');
-      if (fb) fb.textContent = 'Menyinkronkan data...';
-      const result = await supabaseSync.syncNow();
+      uiState.sbFeedback = { text: 'Menyinkronkan data...', tone: 'info' };
       renderSettingsView();
-      const fb2 = document.getElementById('sb-feedback');
-      if (fb2) fb2.textContent = result.message;
+      const result = await supabaseSync.syncNow();
+      uiState.sbFeedback = { text: result.message, tone: result.ok ? 'success' : 'error' };
+      renderSettingsView();
     } else if (action === 'install-pwa' && uiState.deferredInstallPrompt) {
       uiState.deferredInstallPrompt.prompt();
       await uiState.deferredInstallPrompt.userChoice;
@@ -1436,7 +1479,11 @@ function init() {
   store.subscribe(() => renderAll());
   supabaseSync.onStatusChange(() => {
     updateSyncChip();
-    if (uiState.activeTab === 'settings') renderSettingsView();
+    const activeEl = document.activeElement;
+    const isEditingSettings = activeEl && activeEl.closest && activeEl.closest('#view-settings') && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+    if (uiState.activeTab === 'settings' && !isEditingSettings && !uiState.sbBusy) {
+      renderSettingsView();
+    }
   });
 
   setupEvents();

@@ -2126,6 +2126,33 @@ svg {
   margin: 8px 0 0;
 }
 
+.sb-feedback {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.sb-feedback-info {
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+}
+
+.sb-feedback-success {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-soft-2);
+}
+
+.sb-feedback-error {
+  background: var(--status-danger-soft);
+  color: var(--status-danger);
+  border: 1px solid rgba(225, 29, 72, 0.25);
+}
+
 .hidden {
   display: none !important;
 }

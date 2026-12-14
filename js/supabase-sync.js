@@ -59,16 +59,42 @@ class SupabaseOfflineSync {
     };
   }
 
-  saveConfig(url, anonKey) {
+  normalizeUrl(rawUrl) {
+    let url = (rawUrl || '').trim().replace(/\/+$/, '');
+    if (!url) return '';
+    if (!/^https?:\/\//i.test(url)) {
+      url = `https://${url}`;
+    }
+    return url;
+  }
+
+  validateConfig() {
+    if (!this.isConfigured()) {
+      throw new Error('Isi Supabase Project URL dan Anon/Publishable Key terlebih dahulu.');
+    }
+    if (this.config.url.includes('supabase.com/dashboard')) {
+      throw new Error('Project URL salah: gunakan URL dari Project Settings → Data API (berakhiran .supabase.co), bukan URL dashboard.');
+    }
+    if (!/^https:\/\/[^/\s]+/i.test(this.config.url)) {
+      throw new Error('Format Project URL tidak valid. Contoh: https://xxxx.supabase.co');
+    }
+    if (this.config.anonKey.startsWith('sb_secret_')) {
+      throw new Error('Jangan gunakan Secret key di aplikasi. Gunakan Publishable key atau anon public key.');
+    }
+  }
+
+  saveConfig(url, anonKey, { silent = false } = {}) {
     this.config = {
-      url: (url || '').trim().replace(/\/+$/, ''),
+      url: this.normalizeUrl(url),
       anonKey: (anonKey || '').trim(),
     };
     try {
       localStorage.setItem(APP_CONFIG.supabaseConfigKey, JSON.stringify(this.config));
     } catch {}
     this.lastError = null;
-    this.notifyStatus();
+    if (!silent) {
+      this.notifyStatus();
+    }
   }
 
   getConfig() {
@@ -162,21 +188,58 @@ class SupabaseOfflineSync {
     };
   }
 
-  async authRequest(path, body) {
-    if (!this.isConfigured()) {
-      throw new Error('Isi Supabase Project URL dan Anon Key terlebih dahulu.');
+  formatAuthError(rawMessage, status) {
+    const msg = String(rawMessage || '');
+    const lower = msg.toLowerCase();
+    if (lower.includes('invalid login credentials')) {
+      return 'Email atau kata sandi salah. Jika belum punya akun, klik "Daftar Baru".';
     }
-    const res = await fetch(`${this.config.url}${path}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: this.config.anonKey,
-      },
-      body: JSON.stringify(body),
-    });
+    if (lower.includes('email not confirmed')) {
+      return 'Email belum dikonfirmasi. Buka link konfirmasi di kotak masuk/spam emailmu, atau matikan "Confirm email" di Supabase Dashboard.';
+    }
+    if (lower.includes('invalid api key') || lower.includes('no api key')) {
+      return 'Anon/Publishable Key tidak valid. Periksa kembali key dari Project Settings → API Keys.';
+    }
+    if (lower.includes('user already registered')) {
+      return 'Email ini sudah terdaftar. Silakan klik "Masuk".';
+    }
+    if (lower.includes('password should be at least')) {
+      return 'Kata sandi terlalu pendek (minimal 6 karakter).';
+    }
+    if (lower.includes('rate limit') || status === 429) {
+      return 'Terlalu banyak percobaan dalam waktu singkat. Tunggu beberapa menit lalu coba lagi.';
+    }
+    if (lower.includes('failed to fetch') || lower.includes('networkerror')) {
+      return 'Gagal terhubung ke server Supabase. Pastikan Project URL benar (https://xxxx.supabase.co) dan koneksi internet aktif.';
+    }
+    return msg || `Gagal autentikasi (HTTP ${status})`;
+  }
+
+  async authRequest(path, body) {
+    this.validateConfig();
+    const headers = {
+      'Content-Type': 'application/json',
+      apikey: this.config.anonKey,
+    };
+    if (this.config.anonKey.startsWith('eyJ')) {
+      headers.Authorization = `Bearer ${this.config.anonKey}`;
+    }
+
+    let res;
+    try {
+      res = await fetch(`${this.config.url}${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    } catch (netErr) {
+      throw new Error(this.formatAuthError(netErr?.message || 'Failed to fetch', 0));
+    }
+
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.error_description || data.msg || data.message || `HTTP ${res.status}`);
+      const raw = data.error_description || data.msg || data.message || data.error || '';
+      throw new Error(this.formatAuthError(raw, res.status));
     }
     return data;
   }
@@ -194,7 +257,7 @@ class SupabaseOfflineSync {
     this.saveSession(session);
     // Queue all local records so first login pushes local history safely
     this.enqueueAllLocalRecords();
-    return session;
+    return { status: 'signed_in', session };
   }
 
   async signUp(email, password) {
@@ -210,9 +273,12 @@ class SupabaseOfflineSync {
       this.lastError = null;
       this.saveSession(session);
       this.enqueueAllLocalRecords();
-      return session;
+      return { status: 'signed_in', session };
     }
-    throw new Error('Pendaftaran berhasil! Cek email untuk konfirmasi lalu masuk kembali.');
+    return {
+      status: 'confirm_email',
+      message: 'Pendaftaran berhasil! Cek kotak masuk/spam emailmu untuk konfirmasi, lalu klik "Masuk".',
+    };
   }
 
   signOut() {

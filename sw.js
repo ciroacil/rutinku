@@ -1,5 +1,5 @@
 /* RutinKu Service Worker — Offline-First App Shell & Asset Caching */
-const CACHE_NAME = 'rutinku-v1.0.1';
+const CACHE_NAME = 'rutinku-v1.0.2';
 const APP_SHELL = [
   './',
   './index.html',
