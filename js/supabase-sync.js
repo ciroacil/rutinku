@@ -48,14 +48,14 @@ class SupabaseOfflineSync {
       if (raw) {
         const parsed = JSON.parse(raw);
         return {
-          url: (parsed.url || '').replace(/\/+$/, ''),
-          anonKey: parsed.anonKey || '',
+          url: this.normalizeUrl(parsed.url || ''),
+          anonKey: (parsed.anonKey || '').trim(),
         };
       }
     } catch {}
     return {
-      url: (APP_CONFIG.defaultSupabaseUrl || '').replace(/\/+$/, ''),
-      anonKey: APP_CONFIG.defaultSupabaseAnonKey || '',
+      url: this.normalizeUrl(APP_CONFIG.defaultSupabaseUrl || ''),
+      anonKey: (APP_CONFIG.defaultSupabaseAnonKey || '').trim(),
     };
   }
 
@@ -65,7 +65,16 @@ class SupabaseOfflineSync {
     if (!/^https?:\/\//i.test(url)) {
       url = `https://${url}`;
     }
-    return url;
+    try {
+      const parsed = new URL(url);
+      // If user pasted Data API URL like https://xxx.supabase.co/rest/v1, keep only the project origin
+      if (parsed.hostname.endsWith('.supabase.co') || parsed.hostname.endsWith('.supabase.in')) {
+        return parsed.origin;
+      }
+      return url.replace(/\/(rest|auth)\/v1.*$/i, '');
+    } catch {
+      return url;
+    }
   }
 
   validateConfig() {
