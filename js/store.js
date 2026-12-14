@@ -319,6 +319,30 @@ class HabitStore {
     return deleted;
   }
 
+  moveHabitOrder(id, direction) {
+    const active = this.getActiveHabits();
+    const curIdx = active.findIndex((h) => h.id === id);
+    if (curIdx === -1) return { moved: false };
+    const nextIdx = direction === 'up' ? curIdx - 1 : curIdx + 1;
+    if (nextIdx < 0 || nextIdx >= active.length) return { moved: false };
+
+    const reordered = [...active];
+    const [item] = reordered.splice(curIdx, 1);
+    reordered.splice(nextIdx, 0, item);
+
+    const ts = nowIso();
+    reordered.forEach((h, orderIdx) => {
+      if ((h.sortOrder ?? -1) !== orderIdx) {
+        h.sortOrder = orderIdx;
+        h.updatedAt = ts;
+        this.enqueue('habit', h.id, h);
+      }
+    });
+
+    this.save();
+    return { moved: true, newIndex: nextIdx, total: reordered.length, habit: item };
+  }
+
   setLog(habitId, dateKey, status, value = null) {
     const habit = this.getHabitById(habitId);
     if (!habit) return null;

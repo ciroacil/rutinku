@@ -2004,6 +2004,88 @@ svg {
   font-size: 0.92rem;
 }
 
+.quick-order-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--surface-subtle);
+  margin-bottom: 14px;
+}
+
+.quick-order-bar strong {
+  color: var(--accent);
+}
+
+.order-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.order-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  transition: background-color 0.16s, border-color 0.16s, transform 0.14s, opacity 0.16s;
+}
+
+.order-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.order-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.order-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.time-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.time-chip {
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: var(--surface-subtle);
+  border: 1.5px solid var(--border-subtle);
+  transition: background-color 0.16s, color 0.16s, border-color 0.16s, transform 0.14s;
+}
+
+.time-chip:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.time-chip:active {
+  transform: scale(0.95);
+}
+
+.time-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 /* Color & Icon Pickers */
 .color-picker {
   display: grid;

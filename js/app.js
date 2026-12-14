@@ -951,8 +951,39 @@ function renderHabitSheet() {
           </div>
         </div>
       ` : ''}
+      ${(() => {
+        const activeList = store.getActiveHabits();
+        const rankIdx = activeList.findIndex((h) => h.id === uiState.sheetHabitId);
+        if (rankIdx === -1 || activeList.length <= 1) return '';
+        return `
+          <div class="quick-order-bar">
+            <span class="form-label" style="margin:0">Urutan Prioritas <strong>#${rankIdx + 1}</strong> dari ${activeList.length}</span>
+            <div class="order-controls">
+              <button type="button" class="order-btn" data-sheet-action="move-order" data-dir="up" ${rankIdx === 0 ? 'disabled' : ''} aria-label="Pindah ke atas">
+                ${renderIcon('arrow-up', 14, 2.4)} Naik
+              </button>
+              <button type="button" class="order-btn" data-sheet-action="move-order" data-dir="down" ${rankIdx === activeList.length - 1 ? 'disabled' : ''} aria-label="Pindah ke bawah">
+                ${renderIcon('arrow-down', 14, 2.4)} Turun
+              </button>
+            </div>
+          </div>
+        `;
+      })()}
     `;
   }
+
+  const timePresets = [
+    { label: 'Pagi 07:00', value: '07:00' },
+    { label: 'Siang 12:30', value: '12:30' },
+    { label: 'Sore 17:00', value: '17:00' },
+    { label: 'Malam 20:30', value: '20:30' },
+    { label: 'Tanpa Jam', value: '' },
+  ];
+  const timePresetHtml = timePresets.map((tp) => `
+    <button type="button" class="time-chip ${(f.reminderTime || '') === tp.value ? 'active' : ''}" data-sheet-action="pick-time" data-time="${tp.value}">
+      ${tp.label}
+    </button>
+  `).join('');
 
   const colorButtons = HABIT_COLORS.map((c) => `
     <button type="button" class="color-swatch-btn ${f.color.toLowerCase() === c.hex.toLowerCase() ? 'active' : ''}" style="background:${c.hex}" data-sheet-action="pick-color" data-color="${c.hex}" aria-label="Warna ${c.id}">
@@ -993,6 +1024,12 @@ function renderHabitSheet() {
         <div class="form-group">
           <label class="form-label" for="habit-time-input">Waktu Pengingat</label>
           <input type="time" id="habit-time-input" class="form-input" value="${escapeHtml(f.reminderTime)}" />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div class="time-preset-chips" role="group" aria-label="Chip waktu pengingat cepat">
+          ${timePresetHtml}
         </div>
       </div>
 
@@ -1152,6 +1189,26 @@ function setupEvents() {
         showUndoToast(`${res.habit.name}: ${res.value}/${res.habit.targetCount} ${res.habit.unit}`, snap, true);
       }
       supabaseSync.scheduleSync();
+      return;
+    }
+
+    if (action === 'move-order' && uiState.sheetHabitId) {
+      captureFormFieldsIntoState();
+      const snap = store.cloneSnapshot();
+      const dir = btn.dataset.dir;
+      const res = store.moveHabitOrder(uiState.sheetHabitId, dir);
+      if (res.moved) {
+        renderHabitSheet();
+        showUndoToast(`"${res.habit.name}" dipindah ke urutan #${res.newIndex + 1}`, snap, true);
+        supabaseSync.scheduleSync();
+      }
+      return;
+    }
+
+    if (action === 'pick-time') {
+      captureFormFieldsIntoState();
+      uiState.sheetForm.reminderTime = btn.dataset.time || '';
+      renderHabitSheet();
       return;
     }
 
