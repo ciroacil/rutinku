@@ -225,13 +225,14 @@ function makeSeedState() {
 
   return {
     version: 1,
+    isSampleData: true,
     habits,
     logs,
     tasks,
     settings: {
       theme: 'zamrud',
       darkMode: 'system', // 'light' | 'dark' | 'system'
-      updatedAt: nowIso(),
+      updatedAt: '1970-01-01T00:00:00.000Z',
     },
     outbox: [], // Pending changes for Supabase offline-first sync
     lastSyncedAt: null,
@@ -253,17 +254,22 @@ class HabitStore {
         return seeded;
       }
       const parsed = JSON.parse(raw);
+      const outbox = Array.isArray(parsed.outbox) ? parsed.outbox : [];
+      const isSampleData = typeof parsed.isSampleData === 'boolean'
+        ? parsed.isSampleData
+        : (!parsed.lastSyncedAt && outbox.length === 0);
       return {
         version: 1,
+        isSampleData,
         habits: Array.isArray(parsed.habits) ? parsed.habits : [],
         logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         settings: {
           theme: parsed.settings?.theme || 'zamrud',
           darkMode: parsed.settings?.darkMode || 'system',
-          updatedAt: parsed.settings?.updatedAt || nowIso(),
+          updatedAt: parsed.settings?.updatedAt || '1970-01-01T00:00:00.000Z',
         },
-        outbox: Array.isArray(parsed.outbox) ? parsed.outbox : [],
+        outbox,
         lastSyncedAt: parsed.lastSyncedAt || null,
       };
     } catch {
@@ -291,6 +297,7 @@ class HabitStore {
       logs: this.state.logs,
       tasks: this.state.tasks,
       outbox: this.state.outbox,
+      isSampleData: this.state.isSampleData,
     }));
   }
 
@@ -300,10 +307,14 @@ class HabitStore {
     this.state.logs = snapshot.logs;
     if (Array.isArray(snapshot.tasks)) this.state.tasks = snapshot.tasks;
     this.state.outbox = snapshot.outbox;
+    if (typeof snapshot.isSampleData === 'boolean') this.state.isSampleData = snapshot.isSampleData;
     this.save();
   }
 
   enqueue(entity, id, payload) {
+    if (entity !== 'user_settings') {
+      this.state.isSampleData = false;
+    }
     // Deduplicate same entity+id in outbox so only latest mutation is pushed
     this.state.outbox = this.state.outbox.filter(
       (item) => !(item.entity === entity && item.id === id)
@@ -787,6 +798,78 @@ class HabitStore {
     }
   }
 
+  replaceWithRemoteData({ habits = [], logs = [], tasks = [], settings = null }) {
+    this.state.habits = habits.map((remote) => ({
+      id: remote.id,
+      name: remote.name,
+      category: remote.category || 'Kesehatan',
+      icon: remote.icon || 'sparkles',
+      color: remote.color || '#10B981',
+      frequencyDays: Array.isArray(remote.frequency_days) ? remote.frequency_days : [0, 1, 2, 3, 4, 5, 6],
+      targetCount: Number(remote.target_count) || 1,
+      unit: remote.unit || 'kali',
+      reminderTime: remote.reminder_time || '',
+      sortOrder: Number(remote.sort_order) || 0,
+      archived: Boolean(remote.archived),
+      createdAt: remote.created_at || nowIso(),
+      updatedAt: remote.updated_at || nowIso(),
+      deletedAt: remote.deleted_at || null,
+    }));
+
+    const logsMap = {};
+    for (const remote of logs) {
+      const logKey = `${remote.habit_id}__${remote.log_date}`;
+      logsMap[logKey] = {
+        id: remote.id,
+        habitId: remote.habit_id,
+        logDate: remote.log_date,
+        status: remote.status,
+        value: Number(remote.value) || 0,
+        note: remote.note || '',
+        updatedAt: remote.updated_at || nowIso(),
+        deletedAt: remote.deleted_at || null,
+      };
+    }
+    this.state.logs = logsMap;
+
+    this.state.tasks = tasks.map((remote) => ({
+      id: remote.id,
+      kind: remote.kind === 'event' ? 'event' : 'task',
+      title: remote.title,
+      category: remote.category || 'Produktivitas',
+      icon: remote.icon || (remote.kind === 'event' ? 'calendar' : 'check-square'),
+      color: remote.color || '#1D6FE2',
+      dueDate: remote.due_date,
+      startTime: remote.start_time || '',
+      endTime: remote.end_time || '',
+      location: remote.location || '',
+      priority: remote.priority || 'normal',
+      status: remote.status === 'done' ? 'done' : 'pending',
+      subtasks: Array.isArray(remote.subtasks) ? remote.subtasks : [],
+      note: remote.note || '',
+      sortOrder: Number(remote.sort_order) || 0,
+      completedAt: remote.completed_at || null,
+      createdAt: remote.created_at || nowIso(),
+      updatedAt: remote.updated_at || nowIso(),
+      deletedAt: remote.deleted_at || null,
+    }));
+
+    if (settings && settings.updated_at) {
+      if (new Date(settings.updated_at).getTime() >= new Date(this.state.settings.updatedAt || 0).getTime()) {
+        this.state.settings = {
+          theme: settings.theme || this.state.settings.theme,
+          darkMode: settings.dark_mode || this.state.settings.darkMode,
+          updatedAt: settings.updated_at,
+        };
+      }
+    }
+
+    this.state.isSampleData = false;
+    this.state.outbox = this.state.outbox.filter((item) => item.entity === 'user_settings');
+    this.state.lastSyncedAt = nowIso();
+    this.save();
+  }
+
   clearOutboxItems(syncedIds) {
     const idSet = new Set(syncedIds);
     this.state.outbox = this.state.outbox.filter((item) => !idSet.has(`${item.entity}:${item.id}`));
@@ -818,6 +901,7 @@ class HabitStore {
         logsMap[`${log.habitId}__${log.logDate}`] = log;
       }
     }
+    this.state.isSampleData = false;
     this.state.habits = data.habits;
     this.state.logs = logsMap;
     this.state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -840,6 +924,7 @@ class HabitStore {
     const currentSettings = this.state.settings;
     const seeded = makeSeedState();
     seeded.settings = currentSettings;
+    seeded.isSampleData = true;
     this.state = seeded;
     this.save();
   }
@@ -848,6 +933,7 @@ class HabitStore {
     const currentSettings = this.state.settings;
     this.state = {
       version: 1,
+      isSampleData: false,
       habits: [],
       logs: {},
       tasks: [],

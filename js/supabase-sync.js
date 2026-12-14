@@ -12,20 +12,38 @@ class SupabaseOfflineSync {
     this.lastError = null;
     this.config = this.loadConfig();
     this.session = this.loadSession();
+    this.lastAutoSyncAt = 0;
   }
 
   init() {
+    const maybeAutoSync = () => {
+      if (!navigator.onLine || !this.isReady() || this.isSyncing) return;
+      if (Date.now() - this.lastAutoSyncAt < 15000) return;
+      this.lastAutoSyncAt = Date.now();
+      this.syncNow();
+    };
+
     window.addEventListener('online', () => {
       this.notifyStatus();
       if (this.isReady()) {
+        this.lastAutoSyncAt = Date.now();
         this.syncNow();
       }
     });
     window.addEventListener('offline', () => {
       this.notifyStatus();
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        maybeAutoSync();
+      }
+    });
+    window.addEventListener('focus', () => {
+      maybeAutoSync();
+    });
 
     if (navigator.onLine && this.isReady()) {
+      this.lastAutoSyncAt = Date.now();
       this.syncNow();
     } else {
       this.notifyStatus();
@@ -264,8 +282,10 @@ class SupabaseOfflineSync {
     };
     this.lastError = null;
     this.saveSession(session);
-    // Queue all local records so first login pushes local history safely
-    this.enqueueAllLocalRecords();
+    // Only push local records if the user actually created/edited them (never push untouched default sample data)
+    if (!store.state.isSampleData) {
+      this.enqueueAllLocalRecords();
+    }
     return { status: 'signed_in', session };
   }
 
@@ -281,7 +301,9 @@ class SupabaseOfflineSync {
       };
       this.lastError = null;
       this.saveSession(session);
-      this.enqueueAllLocalRecords();
+      if (!store.state.isSampleData) {
+        this.enqueueAllLocalRecords();
+      }
       return { status: 'signed_in', session };
     }
     return {
@@ -382,11 +404,12 @@ class SupabaseOfflineSync {
 
     try {
       const userId = this.session.userId;
+      const isReplacingSample = Boolean(store.state.isSampleData);
       const outboxSnapshot = [...store.state.outbox];
       const syncedKeys = [];
 
-      // 1. Push Habits first (to satisfy FK constraint for habit_logs)
-      const habitItems = outboxSnapshot.filter((i) => i.entity === 'habit');
+      // 1. Push Habits first (only when local data is real user data, never untouched sample seed)
+      const habitItems = isReplacingSample ? [] : outboxSnapshot.filter((i) => i.entity === 'habit');
       if (habitItems.length > 0) {
         const rows = habitItems.map((i) => ({
           id: i.payload.id,
@@ -414,7 +437,7 @@ class SupabaseOfflineSync {
       }
 
       // 2. Push Habit Logs
-      const logItems = outboxSnapshot.filter((i) => i.entity === 'habit_log');
+      const logItems = isReplacingSample ? [] : outboxSnapshot.filter((i) => i.entity === 'habit_log');
       if (logItems.length > 0) {
         const rows = logItems.map((i) => ({
           id: i.payload.id,
@@ -454,7 +477,7 @@ class SupabaseOfflineSync {
 
       // 4. Push Tasks & Events (graceful fallback if public.tasks table hasn't been migrated yet)
       let tasksTableReady = true;
-      const taskItems = outboxSnapshot.filter((i) => i.entity === 'task');
+      const taskItems = isReplacingSample ? [] : outboxSnapshot.filter((i) => i.entity === 'task');
       if (taskItems.length > 0) {
         const rows = taskItems.map((i) => ({
           id: i.payload.id,
@@ -499,7 +522,7 @@ class SupabaseOfflineSync {
         store.clearOutboxItems(syncedKeys);
       }
 
-      // 5. Pull remote state & merge with Last-Write-Wins
+      // 5. Pull remote state & replace sample data or merge with Last-Write-Wins
       const [remoteHabits, remoteLogs, remoteSettings] = await Promise.all([
         this.restRequest(`habits?user_id=eq.${encodeURIComponent(userId)}&select=*`),
         this.restRequest(`habit_logs?user_id=eq.${encodeURIComponent(userId)}&select=*`),
@@ -516,12 +539,18 @@ class SupabaseOfflineSync {
         }
       }
 
-      store.mergeRemoteData({
+      const remoteBundle = {
         habits: Array.isArray(remoteHabits) ? remoteHabits : [],
         logs: Array.isArray(remoteLogs) ? remoteLogs : [],
         tasks: remoteTasks,
         settings: Array.isArray(remoteSettings) && remoteSettings.length > 0 ? remoteSettings[0] : null,
-      });
+      };
+
+      if (isReplacingSample) {
+        store.replaceWithRemoteData(remoteBundle);
+      } else {
+        store.mergeRemoteData(remoteBundle);
+      }
 
       this.isSyncing = false;
       this.notifyStatus();
