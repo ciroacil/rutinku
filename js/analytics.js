@@ -34,6 +34,25 @@ export function computeHabitStreak(habit, getLogFn, upToDateKey = getTodayKey())
   return streak;
 }
 
+/**
+ * Never Miss Twice detector: returns true if the habit's most recent scheduled day
+ * before `dateKey` was neither completed nor skipped (and habit existed then).
+ */
+export function isMissedPreviousScheduledDay(habit, getLogFn, dateKey = getTodayKey()) {
+  if (!habit) return false;
+  const createdKey = (habit.createdAt || '').slice(0, 10);
+  let cursor = addDays(dateKey, -1);
+  for (let i = 0; i < 14; i++) {
+    if (createdKey && cursor < createdKey) return false;
+    if (isHabitScheduledOn(habit, cursor)) {
+      const log = getLogFn(habit.id, cursor);
+      return !(log && (log.status === 'done' || log.status === 'skipped'));
+    }
+    cursor = addDays(cursor, -1);
+  }
+  return false;
+}
+
 export function computeHabitCompletionRate(habit, getLogFn, days = 14, endDateKey = getTodayKey()) {
   let scheduledCount = 0;
   let doneCount = 0;

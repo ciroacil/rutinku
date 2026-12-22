@@ -29,6 +29,7 @@ import {
   buildWeeklyAnalytics,
   computeHabitCompletionRate,
   computeHabitStreak,
+  isMissedPreviousScheduledDay,
 } from './analytics.js';
 import { supabaseSync } from './supabase-sync.js';
 
@@ -232,12 +233,14 @@ function updateSyncChip() {
 // ============================================================================
 // Shared Task / Event Card Renderer
 // ============================================================================
-function renderTaskCard(task, { showDate = false, isOverdue = false } = {}) {
+function renderTaskCard(task, { showDate = false, isOverdue = false, focusDateKey = null } = {}) {
   const isDone = task.status === 'done';
   const isEvent = task.kind === 'event';
   const colorStyle = getHabitColorStyle(task.color);
   const subtasks = Array.isArray(task.subtasks) ? task.subtasks : [];
   const subDone = subtasks.filter((s) => s.done).length;
+  const focusKey = `task:${task.id}`;
+  const isFocused = focusDateKey ? store.isDailyFocus(focusDateKey, focusKey) : false;
 
   const timeLabel = task.startTime
     ? (isEvent && task.endTime ? `${task.startTime}–${task.endTime}` : task.startTime)
@@ -249,8 +252,16 @@ function renderTaskCard(task, { showDate = false, isOverdue = false } = {}) {
       ? 'Penting'
       : '';
 
+  const besokBtn = !isDone
+    ? `<button type="button" class="besok-btn" data-action="reschedule-tomorrow" data-id="${task.id}" aria-label="Geser ${escapeHtml(task.title)} ke besok" title="Geser ke besok (+1 hari)">Besok ${renderIcon('arrow-right', 11, 2.4)}</button>`
+    : '';
+
+  const focusBtn = focusDateKey
+    ? `<button type="button" class="focus-star-btn ${isFocused ? 'active' : ''}" data-action="toggle-focus" data-focus-key="${focusKey}" aria-label="${isFocused ? 'Hapus dari' : 'Jadikan'} Fokus Utama" aria-pressed="${isFocused}" title="Fokus Utama (maks. 3)">${renderIcon(isFocused ? 'star-fill' : 'star', 15, 2.1)}</button>`
+    : '';
+
   return `
-    <article class="today-card task-card ${isDone ? 'is-done' : ''}" style="${colorStyle}">
+    <article class="today-card task-card ${isDone ? 'is-done' : ''} ${isFocused ? 'is-focused' : ''}" style="${colorStyle}">
       <button type="button" class="habit-card-main" data-action="quick-edit-task" data-id="${task.id}" aria-label="Ubah ${escapeHtml(task.title)}">
         <div class="habit-icon-badge" aria-hidden="true">
           ${renderIcon(task.icon || (isEvent ? 'calendar' : 'check-square'), 20, 2.1)}
@@ -272,9 +283,8 @@ function renderTaskCard(task, { showDate = false, isOverdue = false } = {}) {
       </button>
 
       <div class="today-card-actions">
-        <button type="button" class="quick-edit-btn" data-action="quick-edit-task" data-id="${task.id}" aria-label="Ubah cepat ${escapeHtml(task.title)}" title="Ubah cepat">
-          ${renderIcon('edit', 15, 2.1)}
-        </button>
+        ${besokBtn}
+        ${focusBtn}
         <button
           type="button"
           class="check-circle-btn ${isDone ? 'is-done' : ''}"
@@ -353,7 +363,17 @@ function renderTodayView() {
   const doneCount = habitDoneCount + taskDoneCount;
   const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
-  // Sort habits: pending/partial first, done/skipped below for crisp focus
+  // Never Miss Twice detection + Fokus Utama 3 priority sorting
+  const neverMissSet = new Set();
+  for (const h of scheduledHabits) {
+    const log = store.getLog(h.id, uiState.selectedDate);
+    const doneOrSkip = log && (log.status === 'done' || log.status === 'skipped');
+    if (!doneOrSkip && uiState.selectedDate <= todayKey && isMissedPreviousScheduledDay(h, (hid, dk) => store.getLog(hid, dk), uiState.selectedDate)) {
+      neverMissSet.add(h.id);
+    }
+  }
+
+  // Sort habits: pending/partial first (Fokus Utama -> Bangkit Hari Ini -> sortOrder), done/skipped below
   const sortedHabits = [...scheduledHabits].sort((a, b) => {
     const logA = store.getLog(a.id, uiState.selectedDate);
     const logB = store.getLog(b.id, uiState.selectedDate);
@@ -362,8 +382,83 @@ function renderTodayView() {
       if (log.status === 'done') return 1;
       return 2;
     };
-    return rank(logA) - rank(logB) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    const rDiff = rank(logA) - rank(logB);
+    if (rDiff !== 0) return rDiff;
+    const fA = store.isDailyFocus(uiState.selectedDate, `habit:${a.id}`) ? 0 : 1;
+    const fB = store.isDailyFocus(uiState.selectedDate, `habit:${b.id}`) ? 0 : 1;
+    if (fA !== fB) return fA - fB;
+    const nmA = neverMissSet.has(a.id) ? 0 : 1;
+    const nmB = neverMissSet.has(b.id) ? 0 : 1;
+    if (nmA !== nmB) return nmA - nmB;
+    return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
   });
+
+  // Build Fokus Utama 3 (MIT) spotlight items for selectedDate
+  const focusKeys = store.getDailyFocus(uiState.selectedDate);
+  const focusItems = [];
+  for (const key of focusKeys) {
+    if (key.startsWith('habit:')) {
+      const id = key.slice(6);
+      const h = scheduledHabits.find((x) => x.id === id);
+      if (h) {
+        const log = store.getLog(h.id, uiState.selectedDate);
+        focusItems.push({
+          key,
+          kind: 'habit',
+          id: h.id,
+          title: h.name,
+          done: Boolean(log && log.status === 'done'),
+          color: h.color,
+        });
+      }
+    } else if (key.startsWith('task:')) {
+      const id = key.slice(5);
+      const entry = combinedTasks.find((x) => x.task.id === id);
+      if (entry) {
+        focusItems.push({
+          key,
+          kind: 'task',
+          id: entry.task.id,
+          title: entry.task.title,
+          done: entry.task.status === 'done',
+          color: entry.task.color,
+        });
+      }
+    }
+  }
+  const focusDoneCount = focusItems.filter((i) => i.done).length;
+  const focusSpotlightHtml = focusItems.length > 0
+    ? `
+      <section class="focus-spotlight-card" aria-label="Fokus utama hari ini">
+        <div class="focus-spotlight-head">
+          <span class="focus-spotlight-title">${renderIcon('star-fill', 14, 2)} Fokus Utama (${focusDoneCount}/${focusItems.length})</span>
+          <span class="focus-spotlight-sub">Maks. 3 prioritas</span>
+        </div>
+        <div class="focus-spotlight-list">
+          ${focusItems.map((item) => `
+            <div class="focus-chip-row ${item.done ? 'is-done' : ''}">
+              <button type="button" class="focus-chip-check ${item.done ? 'is-done' : ''}" data-action="${item.kind === 'habit' ? 'toggle-check' : 'toggle-task'}" data-id="${item.id}" aria-label="Tandai ${escapeHtml(item.title)}">
+                ${item.done ? renderIcon('check', 12, 2.8) : ''}
+              </button>
+              <span class="focus-chip-label">${escapeHtml(item.title)}</span>
+              <button type="button" class="focus-chip-unpin" data-action="toggle-focus" data-focus-key="${item.key}" aria-label="Lepas dari Fokus Utama" title="Lepas">${renderIcon('x', 13, 2.3)}</button>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    `
+    : (totalCount >= 3
+      ? `<p class="focus-hint-line">${renderIcon('star', 13, 2.2)}<span>Ketuk bintang pada habit atau tugas untuk memilih maks. <strong>3 Fokus Utama</strong> hari ini.</span></p>`
+      : '');
+
+  const neverMissBannerHtml = neverMissSet.size > 0
+    ? `
+      <div class="nudge-banner" role="status">
+        <span class="nudge-icon" aria-hidden="true">${renderIcon('flame', 15, 2.3)}</span>
+        <span><strong>Jangan putus 2 hari!</strong> ${neverMissSet.size} habit kemarin terlewat — selesaikan hari ini untuk menjaga konsistensimu.</span>
+      </div>
+    `
+    : '';
 
   const capsulesHtml = weekDates.map((dKey) => {
     const dObj = parseDateKey(dKey);
@@ -409,6 +504,9 @@ function renderTodayView() {
       const target = habit.targetCount || 1;
       const streak = computeHabitStreak(habit, (hid, dk) => store.getLog(hid, dk));
       const colorStyle = getHabitColorStyle(habit.color);
+      const isNeverMiss = neverMissSet.has(habit.id);
+      const focusKey = `habit:${habit.id}`;
+      const isFocused = store.isDailyFocus(uiState.selectedDate, focusKey);
 
       let checkInner = renderIcon('check', 18, 2.7);
       let checkClass = '';
@@ -437,7 +535,7 @@ function renderTodayView() {
         : '';
 
       return `
-        <article class="today-card ${status === 'done' ? 'is-done' : ''} ${status === 'skipped' ? 'is-skipped' : ''}" style="${colorStyle}">
+        <article class="today-card ${status === 'done' ? 'is-done' : ''} ${status === 'skipped' ? 'is-skipped' : ''} ${isFocused ? 'is-focused' : ''}" style="${colorStyle}">
           <button type="button" class="habit-card-main" data-action="quick-edit" data-id="${habit.id}" aria-label="Ubah cepat ${escapeHtml(habit.name)}">
             <div class="habit-icon-badge" aria-hidden="true">
               ${renderIcon(habit.icon, 21, 2.1)}
@@ -447,6 +545,7 @@ function renderTodayView() {
                 <h3 class="habit-name">${escapeHtml(habit.name)}</h3>
               </div>
               <div class="habit-meta">
+                ${isNeverMiss ? `<span class="meta-pill never-miss-pill">${renderIcon('flame', 10, 2.3)} Bangkit Hari Ini</span>` : ''}
                 ${habit.reminderTime ? `<span class="meta-pill">${renderIcon('clock', 11, 2.2)} ${escapeHtml(habit.reminderTime)}</span>` : ''}
                 ${target > 1 ? `<span class="meta-pill count-pill">${val}/${target} ${escapeHtml(habit.unit)}</span>` : `<span class="meta-pill">${escapeHtml(habit.category)}</span>`}
                 ${streak > 0 ? `<span class="meta-pill streak-pill">${renderIcon('flame', 11, 2.2)} ${streak}</span>` : ''}
@@ -457,8 +556,8 @@ function renderTodayView() {
 
           <div class="today-card-actions">
             ${quickPlusBtn}
-            <button type="button" class="quick-edit-btn" data-action="quick-edit" data-id="${habit.id}" aria-label="Ubah cepat ${escapeHtml(habit.name)}" title="Pengubahan cepat 1-klik">
-              ${renderIcon('edit', 15, 2.1)}
+            <button type="button" class="focus-star-btn ${isFocused ? 'active' : ''}" data-action="toggle-focus" data-focus-key="${focusKey}" aria-label="${isFocused ? 'Hapus dari' : 'Jadikan'} Fokus Utama" aria-pressed="${isFocused}" title="Fokus Utama (maks. 3)">
+              ${renderIcon(isFocused ? 'star-fill' : 'star', 15, 2.1)}
             </button>
             <button
               type="button"
@@ -485,7 +584,7 @@ function renderTodayView() {
         </button>
       </div>
     `
-    : combinedTasks.map(({ task, isOverdue }) => renderTaskCard(task, { showDate: false, isOverdue })).join('');
+    : combinedTasks.map(({ task, isOverdue }) => renderTaskCard(task, { showDate: false, isOverdue, focusDateKey: uiState.selectedDate })).join('');
 
   const showHabits = uiState.todayFilter === 'all' || uiState.todayFilter === 'habits';
   const showTasks = uiState.todayFilter === 'all' || uiState.todayFilter === 'tasks';
@@ -561,6 +660,9 @@ function renderTodayView() {
         </div>
       </div>
     </div>
+
+    ${neverMissBannerHtml}
+    ${focusSpotlightHtml}
 
     <div class="filter-bar" role="tablist" aria-label="Filter aktivitas hari ini">
       <button type="button" class="filter-pill ${uiState.todayFilter === 'all' ? 'active' : ''}" data-action="filter-today" data-filter="all">Semua (${totalCount})</button>
@@ -2374,6 +2476,21 @@ function setupEvents() {
       openHabitSheet(actionEl.dataset.id, uiState.selectedDate);
     } else if (action === 'quick-edit-task') {
       openTaskSheet(actionEl.dataset.id);
+    } else if (action === 'toggle-focus') {
+      const focusKey = actionEl.dataset.focusKey;
+      const res = store.toggleDailyFocus(uiState.selectedDate, focusKey);
+      triggerHaptic(10);
+      if (res.action === 'limit') {
+        showUndoToast('Maksimal 3 Fokus Utama per hari. Lepas 1 dulu untuk mengganti.', null, false);
+      }
+    } else if (action === 'reschedule-tomorrow') {
+      const snap = store.cloneSnapshot();
+      const moved = store.rescheduleTaskTomorrow(actionEl.dataset.id);
+      if (moved) {
+        triggerHaptic(12);
+        showUndoToast(`"${moved.title}" digeser ke ${formatShortDateID(moved.dueDate)}`, snap, true);
+        supabaseSync.scheduleSync();
+      }
     } else if (action === 'toggle-task') {
       const snap = store.cloneSnapshot();
       const res = store.toggleTaskDone(actionEl.dataset.id);

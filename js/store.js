@@ -229,6 +229,7 @@ function makeSeedState() {
     habits,
     logs,
     tasks,
+    dailyFocus: {},
     settings: {
       theme: 'zamrud',
       darkMode: 'system', // 'light' | 'dark' | 'system'
@@ -264,6 +265,7 @@ class HabitStore {
         habits: Array.isArray(parsed.habits) ? parsed.habits : [],
         logs: parsed.logs && typeof parsed.logs === 'object' ? parsed.logs : {},
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        dailyFocus: parsed.dailyFocus && typeof parsed.dailyFocus === 'object' ? parsed.dailyFocus : {},
         settings: {
           theme: parsed.settings?.theme || 'zamrud',
           darkMode: parsed.settings?.darkMode || 'system',
@@ -296,6 +298,7 @@ class HabitStore {
       habits: this.state.habits,
       logs: this.state.logs,
       tasks: this.state.tasks,
+      dailyFocus: this.state.dailyFocus,
       outbox: this.state.outbox,
       isSampleData: this.state.isSampleData,
     }));
@@ -306,6 +309,7 @@ class HabitStore {
     this.state.habits = snapshot.habits;
     this.state.logs = snapshot.logs;
     if (Array.isArray(snapshot.tasks)) this.state.tasks = snapshot.tasks;
+    if (snapshot.dailyFocus && typeof snapshot.dailyFocus === 'object') this.state.dailyFocus = snapshot.dailyFocus;
     this.state.outbox = snapshot.outbox;
     if (typeof snapshot.isSampleData === 'boolean') this.state.isSampleData = snapshot.isSampleData;
     this.save();
@@ -696,6 +700,47 @@ class HabitStore {
       s.id === subtaskId ? { ...s, done: !s.done } : s
     );
     return this.updateTask(taskId, { subtasks: nextSubs });
+  }
+
+  rescheduleTaskTomorrow(taskId) {
+    const task = this.getTaskById(taskId);
+    if (!task) return null;
+    const baseDate = task.dueDate && task.dueDate >= getTodayKey() ? task.dueDate : getTodayKey();
+    const nextDate = addDays(baseDate, 1);
+    return this.updateTask(taskId, { dueDate: nextDate });
+  }
+
+  // ==========================================================================
+  // Most Important 3 (Fokus Utama Harian — maks. 3 item per hari)
+  // ==========================================================================
+  getDailyFocus(dateKey) {
+    if (!this.state.dailyFocus || typeof this.state.dailyFocus !== 'object') {
+      this.state.dailyFocus = {};
+    }
+    const list = this.state.dailyFocus[dateKey];
+    return Array.isArray(list) ? list : [];
+  }
+
+  isDailyFocus(dateKey, itemKey) {
+    return this.getDailyFocus(dateKey).includes(itemKey);
+  }
+
+  toggleDailyFocus(dateKey, itemKey) {
+    if (!this.state.dailyFocus || typeof this.state.dailyFocus !== 'object') {
+      this.state.dailyFocus = {};
+    }
+    const cur = this.getDailyFocus(dateKey);
+    if (cur.includes(itemKey)) {
+      this.state.dailyFocus[dateKey] = cur.filter((k) => k !== itemKey);
+      this.save();
+      return { action: 'removed', count: this.state.dailyFocus[dateKey].length };
+    }
+    if (cur.length >= 3) {
+      return { action: 'limit', count: cur.length };
+    }
+    this.state.dailyFocus[dateKey] = [...cur, itemKey];
+    this.save();
+    return { action: 'added', count: this.state.dailyFocus[dateKey].length };
   }
 
   updateSettings(patch) {

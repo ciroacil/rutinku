@@ -2933,6 +2933,209 @@ svg {
   transform: scale(0.94);
 }
 
+/* ==========================================================================
+   Never Miss Twice (Bangkit Hari Ini) & Fokus Utama 3 + Besok (+1 hr)
+   ========================================================================== */
+.nudge-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.13);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.nudge-icon {
+  color: #D97706;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+[data-mode="dark"] .nudge-icon {
+  color: #FBBF24;
+}
+
+.meta-pill.never-miss-pill {
+  background: rgba(245, 158, 11, 0.16);
+  color: #B45309;
+  font-weight: 700;
+}
+
+[data-mode="dark"] .meta-pill.never-miss-pill {
+  background: rgba(251, 191, 36, 0.18);
+  color: #FCD34D;
+}
+
+.focus-hint-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 12px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.focus-hint-line svg {
+  color: #F59E0B;
+  flex-shrink: 0;
+}
+
+.focus-spotlight-card {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+.focus-spotlight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 9px;
+}
+
+.focus-spotlight-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.focus-spotlight-title svg {
+  color: #F59E0B;
+}
+
+.focus-spotlight-sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.focus-spotlight-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.focus-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  transition: opacity 0.18s;
+}
+
+.focus-chip-row.is-done {
+  opacity: 0.65;
+}
+
+.focus-chip-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  color: #FFFFFF;
+  flex-shrink: 0;
+  transition: transform 0.16s var(--ease-spring), background-color 0.16s, border-color 0.16s;
+}
+
+.focus-chip-check.is-done {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.focus-chip-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.focus-chip-row.is-done .focus-chip-label {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+.focus-chip-unpin {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.focus-chip-unpin:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.focus-star-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  transition: color 0.16s, background-color 0.16s, transform 0.15s var(--ease-spring);
+}
+
+.focus-star-btn:hover {
+  background: var(--surface-hover);
+  color: #F59E0B;
+}
+
+.focus-star-btn:active {
+  transform: scale(0.86);
+}
+
+.focus-star-btn.active {
+  color: #F59E0B;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.besok-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s, transform 0.14s;
+}
+
+.besok-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.besok-btn:active {
+  transform: scale(0.92);
+}
+
 .hidden {
   display: none !important;
 }
