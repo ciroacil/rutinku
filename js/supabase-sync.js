@@ -386,7 +386,7 @@ class SupabaseOfflineSync {
     }, 1500);
   }
 
-  async syncNow() {
+  async syncNow({ forceFull = false } = {}) {
     if (!this.isReady()) {
       return { ok: false, message: 'Hubungkan Supabase & masuk akun terlebih dahulu.' };
     }
@@ -405,6 +405,8 @@ class SupabaseOfflineSync {
     try {
       const userId = this.session.userId;
       const isReplacingSample = Boolean(store.state.isSampleData);
+      const previousSyncedAt = store.state.lastSyncedAt;
+      const useDelta = !forceFull && !isReplacingSample && Boolean(previousSyncedAt);
       const outboxSnapshot = [...store.state.outbox];
       const syncedKeys = [];
 
@@ -522,17 +524,21 @@ class SupabaseOfflineSync {
         store.clearOutboxItems(syncedKeys);
       }
 
-      // 5. Pull remote state & replace sample data or merge with Last-Write-Wins
+      // 5. Pull remote state: incremental Delta Sync (updated_at >= lastSyncedAt - 10s) or full sync
+      const deltaQuery = useDelta
+        ? `&updated_at=gte.${encodeURIComponent(new Date(new Date(previousSyncedAt).getTime() - 10000).toISOString())}`
+        : '';
+
       const [remoteHabits, remoteLogs, remoteSettings] = await Promise.all([
-        this.restRequest(`habits?user_id=eq.${encodeURIComponent(userId)}&select=*`),
-        this.restRequest(`habit_logs?user_id=eq.${encodeURIComponent(userId)}&select=*`),
-        this.restRequest(`user_settings?user_id=eq.${encodeURIComponent(userId)}&select=*`),
+        this.restRequest(`habits?user_id=eq.${encodeURIComponent(userId)}&select=*${deltaQuery}`),
+        this.restRequest(`habit_logs?user_id=eq.${encodeURIComponent(userId)}&select=*${deltaQuery}`),
+        this.restRequest(`user_settings?user_id=eq.${encodeURIComponent(userId)}&select=*${deltaQuery}`),
       ]);
 
       let remoteTasks = [];
       if (tasksTableReady) {
         try {
-          const pulled = await this.restRequest(`tasks?user_id=eq.${encodeURIComponent(userId)}&select=*`);
+          const pulled = await this.restRequest(`tasks?user_id=eq.${encodeURIComponent(userId)}&select=*${deltaQuery}`);
           if (Array.isArray(pulled)) remoteTasks = pulled;
         } catch {
           tasksTableReady = false;
@@ -556,8 +562,9 @@ class SupabaseOfflineSync {
       this.notifyStatus();
       return {
         ok: true,
+        delta: useDelta,
         message: tasksTableReady
-          ? 'Sinkronisasi Supabase berhasil.'
+          ? (useDelta ? 'Delta sync Supabase berhasil.' : 'Sinkronisasi penuh Supabase berhasil.')
           : 'Habit tersinkron! Jalankan SQL tabel "tasks" di supabase/schema.sql agar Tugas & Event ikut tersinkron.',
       };
     } catch (err) {

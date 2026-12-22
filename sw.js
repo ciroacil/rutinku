@@ -1,5 +1,5 @@
 /* RutinKu Service Worker — Offline-First App Shell & Asset Caching */
-const CACHE_NAME = 'rutinku-v1.1.4';
+const CACHE_NAME = 'rutinku-v1.2.0';
 const APP_SHELL = [
   './',
   './index.html',
@@ -23,7 +23,6 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL))
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

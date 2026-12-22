@@ -154,9 +154,43 @@ function hideUndoToast() {
   if (barEl) barEl.classList.remove('running');
 }
 
+function triggerHaptic(ms = 12) {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(ms);
+    }
+  } catch {}
+}
+
+function updateAppBadge() {
+  try {
+    if (typeof navigator === 'undefined') return;
+    const todayKey = getTodayKey();
+    const habits = store.getActiveHabits();
+    let remaining = 0;
+    for (const h of habits) {
+      if (isHabitScheduledOn(h, todayKey)) {
+        const log = store.getLog(h.id, todayKey);
+        if (!log || (log.status !== 'done' && log.status !== 'skipped')) remaining++;
+      }
+    }
+    const todayTasks = store.getTasksForDate(todayKey);
+    const overdueTasks = store.getOverdueTasks(todayKey);
+    remaining += todayTasks.filter((t) => t.status !== 'done').length;
+    remaining += overdueTasks.length;
+
+    if (remaining > 0 && typeof navigator.setAppBadge === 'function') {
+      navigator.setAppBadge(remaining).catch(() => {});
+    } else if (remaining === 0 && typeof navigator.clearAppBadge === 'function') {
+      navigator.clearAppBadge().catch(() => {});
+    }
+  } catch {}
+}
+
 function handleUndoClick() {
   if (!undoSnapshot) return;
   const snap = undoSnapshot;
+  triggerHaptic(15);
   hideUndoToast();
   store.restoreSnapshot(snap);
   supabaseSync.scheduleSync();
@@ -1961,6 +1995,7 @@ function renderAll() {
   applyThemeAndMode();
   updateHeader();
   updateSyncChip();
+  updateAppBadge();
 
   if (uiState.activeTab === 'today') renderTodayView();
   if (uiState.activeTab === 'habits') renderHabitsView();
@@ -2343,6 +2378,7 @@ function setupEvents() {
       const snap = store.cloneSnapshot();
       const res = store.toggleTaskDone(actionEl.dataset.id);
       if (res.task) {
+        triggerHaptic(res.action === 'checked' ? 14 : 8);
         const msg = res.action === 'checked'
           ? `"${res.task.title}" ditandai selesai`
           : `"${res.task.title}" dibuka kembali`;
@@ -2353,6 +2389,7 @@ function setupEvents() {
       const snap = store.cloneSnapshot();
       const res = store.toggleHabitCheck(actionEl.dataset.id, uiState.selectedDate);
       if (res.habit) {
+        triggerHaptic(res.action === 'checked' ? 14 : 8);
         const msg = res.action === 'checked'
           ? `"${res.habit.name}" ditandai selesai`
           : `"${res.habit.name}" dibatalkan`;
@@ -2363,6 +2400,7 @@ function setupEvents() {
       const snap = store.cloneSnapshot();
       const res = store.incrementHabitCount(actionEl.dataset.id, uiState.selectedDate, 1);
       if (res?.habit) {
+        triggerHaptic(10);
         showUndoToast(`${res.habit.name}: ${res.value}/${res.habit.targetCount} ${res.habit.unit}`, snap, true);
         supabaseSync.scheduleSync();
       }
@@ -2518,9 +2556,9 @@ function setupEvents() {
       renderSettingsView();
       updateSyncChip();
     } else if (action === 'sync-now') {
-      uiState.sbFeedback = { text: 'Menyinkronkan data...', tone: 'info' };
+      uiState.sbFeedback = { text: 'Menyinkronkan penuh dengan Supabase...', tone: 'info' };
       renderSettingsView();
-      const result = await supabaseSync.syncNow();
+      const result = await supabaseSync.syncNow({ forceFull: true });
       uiState.sbFeedback = { text: result.message, tone: result.ok ? 'success' : 'error' };
       renderSettingsView();
     } else if (action === 'install-pwa' && uiState.deferredInstallPrompt) {
@@ -2607,16 +2645,56 @@ function setupEvents() {
 }
 
 // ============================================================================
-// Service Worker Registration
+// Service Worker Registration + 1-Click Update Banner
 // ============================================================================
 function registerServiceWorker() {
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((err) => {
-        console.warn('Registrasi Service Worker gagal:', err);
+  if (!('serviceWorker' in navigator)) return;
+
+  let reloading = false;
+  const showUpdateBanner = (waitingWorker) => {
+    const banner = document.getElementById('pwa-update-banner');
+    const btn = document.getElementById('pwa-update-btn');
+    if (!banner || !btn || !waitingWorker) return;
+    banner.classList.add('show');
+    btn.onclick = () => {
+      btn.disabled = true;
+      btn.textContent = 'Memuat...';
+      waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+    };
+  };
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
+
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').then((reg) => {
+      if (reg.waiting) {
+        showUpdateBanner(reg.waiting);
+      }
+
+      reg.addEventListener('updatefound', () => {
+        const nextWorker = reg.installing;
+        if (!nextWorker) return;
+        nextWorker.addEventListener('statechange', () => {
+          if (nextWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            showUpdateBanner(nextWorker);
+          }
+        });
       });
+
+      // Check for PWA updates when returning to the app
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') {
+          reg.update().catch(() => {});
+        }
+      });
+    }).catch((err) => {
+      console.warn('Registrasi Service Worker gagal:', err);
     });
-  }
+  });
 }
 
 // ============================================================================

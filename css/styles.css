@@ -2898,6 +2898,41 @@ svg {
   transform: rotate(180deg);
 }
 
+.update-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 10px 16px 0;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-2);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  animation: viewFade 0.22s var(--ease-out);
+}
+
+.update-banner.show {
+  display: flex;
+}
+
+.update-banner-btn {
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 0.78rem;
+  font-weight: 800;
+  flex-shrink: 0;
+  transition: transform 0.14s, background-color 0.16s;
+}
+
+.update-banner-btn:active {
+  transform: scale(0.94);
+}
+
 .hidden {
   display: none !important;
 }
