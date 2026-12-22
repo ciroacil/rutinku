@@ -403,6 +403,27 @@ class HabitStore {
     return deleted;
   }
 
+  getHiddenHabits() {
+    return this.state.habits
+      .filter((h) => Boolean(h.deletedAt) || Boolean(h.archived))
+      .sort((a, b) => new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime());
+  }
+
+  restoreHabit(id) {
+    const idx = this.state.habits.findIndex((h) => h.id === id);
+    if (idx === -1) return null;
+    const restored = {
+      ...this.state.habits[idx],
+      deletedAt: null,
+      archived: false,
+      updatedAt: nowIso(),
+    };
+    this.state.habits[idx] = restored;
+    this.enqueue('habit', restored.id, restored);
+    this.save();
+    return restored;
+  }
+
   moveHabitOrder(id, direction) {
     const active = this.getActiveHabits();
     const curIdx = active.findIndex((h) => h.id === id);

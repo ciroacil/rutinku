@@ -1195,6 +1195,29 @@ function renderSettingsView() {
       </p>
     </section>
 
+    ${(() => {
+      const hiddenHabits = store.getHiddenHabits();
+      if (hiddenHabits.length === 0) return '';
+      const rows = hiddenHabits.map((h) => `
+        <div class="sync-status-box" style="margin-bottom:8px">
+          <div class="sync-status-meta">
+            <span class="sync-status-title">${escapeHtml(h.name)}</span>
+            <span class="sync-status-sub">${h.deletedAt ? 'Terhapus' : 'Diarsipkan'} • ${escapeHtml(formatScheduleLabel(h.frequencyDays))}</span>
+          </div>
+          <button type="button" class="btn btn-secondary" style="padding:7px 11px;font-size:0.78rem" data-action="restore-habit" data-id="${h.id}">
+            ${renderIcon('undo', 14, 2.2)} Pulihkan
+          </button>
+        </div>
+      `).join('');
+      return `
+        <section class="settings-card">
+          <h2 class="card-heading">Pulihkan Habit (${hiddenHabits.length})</h2>
+          <p class="settings-desc">Habit yang sempat terhapus atau diarsipkan tetap menyimpan riwayatnya dan dapat diaktifkan kembali kapan saja.</p>
+          ${rows}
+        </section>
+      `;
+    })()}
+
     <!-- Cadangan Data & PWA -->
     <section class="settings-card">
       <h2 class="card-heading">Data & Aplikasi PWA</h2>
@@ -2531,6 +2554,13 @@ function setupEvents() {
           }
         };
         fileInput.click();
+      }
+    } else if (action === 'restore-habit') {
+      const snap = store.cloneSnapshot();
+      const restored = store.restoreHabit(actionEl.dataset.id);
+      if (restored) {
+        showUndoToast(`"${restored.name}" berhasil dipulihkan`, snap, true);
+        supabaseSync.scheduleSync();
       }
     } else if (action === 'load-sample') {
       const snap = store.cloneSnapshot();
