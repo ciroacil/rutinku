@@ -39,7 +39,9 @@ const nowDateObj = new Date();
 const uiState = {
   activeTab: 'today',         // 'today' | 'habits' | 'analytics' | 'settings'
   selectedDate: getTodayKey(),
+  lastKnownToday: getTodayKey(),
   todayFilter: 'all',         // 'all' | 'habits' | 'tasks'
+  showUnscheduledToday: false,
   activitySubTab: 'habits',   // 'habits' | 'tasks'
   habitFilter: 'Semua',
   taskFilter: 'all',          // 'all' | 'task' | 'event' | 'upcoming' | 'done'
@@ -454,6 +456,47 @@ function renderTodayView() {
   const showHabits = uiState.todayFilter === 'all' || uiState.todayFilter === 'habits';
   const showTasks = uiState.todayFilter === 'all' || uiState.todayFilter === 'tasks';
 
+  const unscheduledHabits = habits.filter((h) => {
+    const isSched = isHabitScheduledOn(h, uiState.selectedDate);
+    const log = store.getLog(h.id, uiState.selectedDate);
+    return !isSched && !log;
+  });
+
+  const unscheduledHtml = unscheduledHabits.length === 0
+    ? ''
+    : `
+      <div class="unscheduled-box">
+        <button type="button" class="unscheduled-toggle" data-action="toggle-unscheduled" aria-expanded="${uiState.showUnscheduledToday}">
+          <span>Di luar jadwal hari ini (${unscheduledHabits.length})</span>
+          <span class="unscheduled-chevron ${uiState.showUnscheduledToday ? 'open' : ''}" aria-hidden="true">${renderIcon('chevron-down', 15, 2.3)}</span>
+        </button>
+        ${uiState.showUnscheduledToday ? `
+          <div class="habit-list" style="margin-top:8px">
+            ${unscheduledHabits.map((habit) => {
+              const colorStyle = getHabitColorStyle(habit.color);
+              return `
+                <article class="today-card is-skipped" style="${colorStyle}">
+                  <button type="button" class="habit-card-main" data-action="quick-edit" data-id="${habit.id}" aria-label="Ubah jadwal ${escapeHtml(habit.name)}">
+                    <div class="habit-icon-badge" aria-hidden="true">${renderIcon(habit.icon, 20, 2.1)}</div>
+                    <div class="habit-info">
+                      <div class="habit-name-row"><h3 class="habit-name">${escapeHtml(habit.name)}</h3></div>
+                      <div class="habit-meta">
+                        <span class="meta-pill">${renderIcon('calendar', 11, 2.2)} ${escapeHtml(formatScheduleLabel(habit.frequencyDays))}</span>
+                      </div>
+                    </div>
+                  </button>
+                  <div class="today-card-actions">
+                    <button type="button" class="quick-edit-btn" data-action="quick-edit" data-id="${habit.id}" title="Ubah jadwal">${renderIcon('edit', 15, 2.1)}</button>
+                    <button type="button" class="check-circle-btn" data-action="toggle-check" data-id="${habit.id}" aria-label="Tandai selesai ${escapeHtml(habit.name)}">${renderIcon('check', 18, 2.7)}</button>
+                  </div>
+                </article>
+              `;
+            }).join('')}
+          </div>
+        ` : ''}
+      </div>
+    `;
+
   container.innerHTML = `
     <div class="date-strip-card">
       <div class="date-strip-top">
@@ -496,9 +539,10 @@ function renderTodayView() {
         <h2 class="section-title">Jadwal Harian (Habit)</h2>
         <span class="section-count">${habitDoneCount}/${scheduledHabits.length}</span>
       </div>
-      <div class="habit-list" style="margin-bottom:16px">
+      <div class="habit-list" style="margin-bottom:${unscheduledHtml ? '10px' : '16px'}">
         ${habitCardsHtml}
       </div>
+      ${unscheduledHtml}
     ` : ''}
 
     ${showTasks ? `
@@ -2260,6 +2304,9 @@ function setupEvents() {
     } else if (action === 'filter-today') {
       uiState.todayFilter = actionEl.dataset.filter || 'all';
       renderTodayView();
+    } else if (action === 'toggle-unscheduled') {
+      uiState.showUnscheduledToday = !uiState.showUnscheduledToday;
+      renderTodayView();
     } else if (action === 'open-create') {
       openHabitSheet(null, uiState.selectedDate);
     } else if (action === 'open-create-task') {
@@ -2504,6 +2551,22 @@ function setupEvents() {
       }
     });
   }
+
+  // Auto-advance selectedDate when PWA resumes on a new calendar day
+  const checkMidnightRollover = () => {
+    const freshToday = getTodayKey();
+    if (freshToday !== uiState.lastKnownToday) {
+      if (uiState.selectedDate === uiState.lastKnownToday) {
+        uiState.selectedDate = freshToday;
+      }
+      uiState.lastKnownToday = freshToday;
+      renderAll();
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkMidnightRollover();
+  });
+  window.addEventListener('focus', checkMidnightRollover);
 
   // PWA Install Prompt
   window.addEventListener('beforeinstallprompt', (e) => {

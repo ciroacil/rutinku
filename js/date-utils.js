@@ -95,16 +95,20 @@ export function formatWeekRangeID(weekDates) {
 }
 
 export function formatScheduleLabel(days) {
-  if (!Array.isArray(days) || days.length === 0 || days.length === 7) return 'Setiap hari';
-  const sorted = WEEKDAYS_MON_FIRST.filter((w) => days.includes(w.jsDay));
-  if (days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d))) return 'Hari kerja (Sen–Jum)';
-  if (days.length === 2 && days.includes(0) && days.includes(6)) return 'Akhir pekan';
+  if (!Array.isArray(days) || days.length === 0) return 'Setiap hari';
+  const nums = [...new Set(days.map(Number).filter((n) => !Number.isNaN(n)))];
+  if (nums.length === 0 || nums.length === 7) return 'Setiap hari';
+  const sorted = WEEKDAYS_MON_FIRST.filter((w) => nums.includes(w.jsDay));
+  if (nums.length === 5 && [1, 2, 3, 4, 5].every((d) => nums.includes(d))) return 'Hari kerja (Sen–Jum)';
+  if (nums.length === 2 && nums.includes(0) && nums.includes(6)) return 'Akhir pekan';
   return sorted.map((w) => w.label).join(', ');
 }
 
 export function isHabitScheduledOn(habit, dateKey) {
   if (!habit || !Array.isArray(habit.frequencyDays) || habit.frequencyDays.length === 0) return true;
-  return habit.frequencyDays.includes(getDayOfWeek(dateKey));
+  const nums = habit.frequencyDays.map(Number).filter((n) => !Number.isNaN(n));
+  if (nums.length === 0) return true;
+  return nums.includes(getDayOfWeek(dateKey));
 }
 
 export function formatRelativeSyncTime(isoString) {
