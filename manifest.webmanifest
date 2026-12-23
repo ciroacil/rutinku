@@ -8,7 +8,7 @@
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#F4F6F8",
-  "theme_color": "#0F9D76",
+  "theme_color": "#7C1935",
   "categories": ["productivity", "lifestyle", "health"],
   "icons": [
     {
