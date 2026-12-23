@@ -10,21 +10,21 @@ export const APP_CONFIG = {
 };
 
 export const THEMES = [
-  { id: 'zamrud', name: 'Zamrud', subtitle: 'Hijau segar', swatch: '#0F9D76', darkSwatch: '#22C58B' },
-  { id: 'samudra', name: 'Samudra', subtitle: 'Biru tenang', swatch: '#1D6FE2', darkSwatch: '#4B96FF' },
-  { id: 'senja', name: 'Senja', subtitle: 'Terakota hangat', swatch: '#D95B2B', darkSwatch: '#F07B4F' },
-  { id: 'beri', name: 'Beri', subtitle: 'Mawar tegas', swatch: '#C82D5C', darkSwatch: '#EE5A87' },
+  { id: 'beri', name: 'Burgundy', subtitle: 'Anggun & berkelas', swatch: '#8B1E3F', darkSwatch: '#E06488' },
+  { id: 'zamrud', name: 'Zamrud', subtitle: 'Hijau zamrud', swatch: '#0E7C5F', darkSwatch: '#2CC896' },
+  { id: 'samudra', name: 'Safir', subtitle: 'Biru eksekutif', swatch: '#1D4F91', darkSwatch: '#5E9BFF' },
+  { id: 'senja', name: 'Perunggu', subtitle: 'Terakota hangat', swatch: '#B84E24', darkSwatch: '#EE8558' },
 ];
 
 export const HABIT_COLORS = [
-  { id: 'emerald', hex: '#10B981', soft: 'rgba(16, 185, 129, 0.14)' },
-  { id: 'sky',     hex: '#0EA5E9', soft: 'rgba(14, 165, 233, 0.14)' },
-  { id: 'amber',   hex: '#F59E0B', soft: 'rgba(245, 158, 11, 0.15)' },
-  { id: 'coral',   hex: '#F97316', soft: 'rgba(249, 115, 22, 0.15)' },
-  { id: 'rose',    hex: '#F43F5E', soft: 'rgba(244, 63, 94, 0.14)' },
-  { id: 'teal',    hex: '#14B8A6', soft: 'rgba(20, 184, 166, 0.14)' },
-  { id: 'cobalt',  hex: '#3B82F6', soft: 'rgba(59, 130, 246, 0.14)' },
-  { id: 'slate',   hex: '#64748B', soft: 'rgba(100, 116, 139, 0.16)' },
+  { id: 'emerald', hex: '#0F9D76', soft: 'rgba(15, 157, 118, 0.12)' },
+  { id: 'sky',     hex: '#0284C7', soft: 'rgba(2, 132, 199, 0.12)' },
+  { id: 'amber',   hex: '#D97706', soft: 'rgba(217, 119, 6, 0.13)' },
+  { id: 'coral',   hex: '#EA580C', soft: 'rgba(234, 88, 12, 0.13)' },
+  { id: 'rose',    hex: '#BE185D', soft: 'rgba(190, 24, 93, 0.12)' },
+  { id: 'teal',    hex: '#0D9488', soft: 'rgba(13, 148, 136, 0.12)' },
+  { id: 'cobalt',  hex: '#2563EB', soft: 'rgba(37, 99, 235, 0.12)' },
+  { id: 'slate',   hex: '#475569', soft: 'rgba(71, 85, 105, 0.14)' },
 ];
 
 export const CATEGORIES = [

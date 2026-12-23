@@ -231,7 +231,7 @@ function makeSeedState() {
     tasks,
     dailyFocus: {},
     settings: {
-      theme: 'zamrud',
+      theme: 'beri',
       darkMode: 'system', // 'light' | 'dark' | 'system'
       updatedAt: '1970-01-01T00:00:00.000Z',
     },
